@@ -1,0 +1,91 @@
+from pathlib import Path
+
+from luaparser import ast
+
+from auctionwhore.export_lua import HouseExport, render, write_atomic
+from auctionwhore.listings import Listing
+from auctionwhore.store import Store
+
+HOUR = 3600
+T0 = 1_800_000_000
+
+
+def snapshot(store: Store, ts: int, listings: list[Listing], kind="items"):
+    return store.ingest(111, kind, listings, ts, f"lm-{ts}")
+
+
+def stable_market(store: Store, hours: int, item_id=7, price=1000):
+    """Each hour one listing sells (vanishes with VERY_LONG left) and a new one appears."""
+    for h in range(hours):
+        snapshot(
+            store,
+            T0 + h * HOUR,
+            [
+                Listing(1000 + h, item_id, 1, price, "VERY_LONG"),
+                Listing(5000, item_id, 5, price, "VERY_LONG"),
+            ],
+        )
+
+
+def test_ingest_infers_sales_between_snapshots(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+
+    first = snapshot(store, T0, [Listing(1, 7, 1, 100, "VERY_LONG")])
+    second = snapshot(store, T0 + HOUR, [])
+
+    assert first.sales_inferred == 0
+    assert second.sales_inferred == 1
+
+
+def test_no_sales_inferred_across_a_long_gap(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+
+    snapshot(store, T0, [Listing(1, 7, 1, 100, "VERY_LONG")])
+    result = snapshot(store, T0 + 10 * HOUR, [])
+
+    assert result.sales_inferred == 0
+
+
+def test_item_values_and_deals(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    stable_market(store, hours=30)
+    # Latest snapshot: someone lists 3 units at 40% of market.
+    snapshot(store, T0 + 30 * HOUR, [Listing(9999, 7, 3, 400, "VERY_LONG")])
+    now = T0 + 30 * HOUR
+
+    values = store.item_values(111, now)
+    deals = store.deals(111, values, cut=0.05, min_confidence=0.4, min_profit=1)
+
+    value = values[7]
+    assert 900 <= value.market_value <= 1000
+    assert value.min_price == 400
+    assert value.sold_per_day > 1
+    assert value.confidence >= 0.4
+    [deal] = deals
+    assert deal.item_id == 7
+    assert deal.quantity == 3
+    assert deal.profit == 3 * (int(value.market_value * 0.95) - 400)
+
+
+def test_low_confidence_items_are_not_deals(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    snapshot(store, T0, [Listing(1, 7, 1, 1000, "LONG")])
+    snapshot(store, T0 + HOUR, [Listing(2, 7, 1, 100, "LONG")])
+
+    values = store.item_values(111, T0 + HOUR)
+
+    assert store.deals(111, values, cut=0.05, min_confidence=0.4, min_profit=1) == []
+
+
+def test_rendered_data_file_is_valid_lua(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    stable_market(store, hours=5)
+    values = store.item_values(111, T0 + 5 * HOUR)
+    house = HouseExport(111, 'Stormwind "Trade" House', 0.05, values, deals=[])
+
+    content = render("us", 2, T0, [house])
+    path = write_atomic(tmp_path, content)
+
+    ast.parse(path.read_text())
+    assert "[7]={" in content
+    assert 'Stormwind \\"Trade\\" House' in content

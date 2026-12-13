@@ -1,0 +1,37 @@
+[tools]
+python = "3.13"
+uv = "0.12"
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+
+[tasks.install]
+description = "Install Python dependencies into .venv"
+run = "uv sync --all-groups"
+
+[tasks.test]
+description = "Run the test suite"
+run = "uv run pytest -q"
+
+[tasks.lint]
+description = "Lint Python and syntax-check the Lua addon"
+run = [
+  "uv run ruff check src tests scripts",
+  "uv run python scripts/check_lua.py addon/AuctionWhore",
+]
+
+[tasks.collector]
+description = "Run the collector CLI, e.g. `mise run collector -- probe`"
+run = "uv run auctionwhore"
+
+[tasks.build]
+description = "Build the standalone collector executable into dist/"
+run = "uv run pyinstaller --clean --noconfirm auctionwhore.spec"
+
+[tasks.addon-zip]
+description = "Zip the WoW addon into dist/AuctionWhore-addon.zip"
+run = "uv run python scripts/zip_addon.py"
+
+[tasks.install-addon]
+description = "Copy the addon into the local WoW Forever AddOns folder"
+run = "uv run python scripts/install_addon.py"
