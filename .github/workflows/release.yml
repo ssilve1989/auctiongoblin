@@ -35,10 +35,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # mise-action needs `unzip`, which Windows runners lack; setup-uv installs the same
-      # Python/uv versions pinned in mise.toml.
+      # mise-action needs `unzip`, which Windows runners lack. Keep these versions in
+      # step with mise.toml so the build matches the tested environment.
       - uses: astral-sh/setup-uv@v6
         with:
+          version: "0.12.18"
           python-version: "3.13"
       - run: uv sync --all-groups
       - run: uv run pyinstaller --clean --noconfirm auctionwhore.spec
