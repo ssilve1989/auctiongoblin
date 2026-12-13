@@ -23,6 +23,7 @@ jobs:
   build:
     needs: test
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -34,9 +35,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-      - run: mise run install
-      - run: mise run build
+      # mise-action needs `unzip`, which Windows runners lack; setup-uv installs the same
+      # Python/uv versions pinned in mise.toml.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-groups
+      - run: uv run pyinstaller --clean --noconfirm auctionwhore.spec
       - name: Smoke-test the executable
         shell: bash
         run: ${{ matrix.built }} --help
