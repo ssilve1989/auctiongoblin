@@ -3,7 +3,7 @@
 ## Title: AuctionWhore
 ## Notes: Auction house market analysis for WoW: Forever: buy/sell/hold signals, relist advice, and a sniper. Data comes from the auctionwhore collector.
 ## Author: auctionwhore
-## Version: 0.3.0
+## Version: 0.4.0
 ## SavedVariables: AuctionWhoreDB
 
 Data.lua
