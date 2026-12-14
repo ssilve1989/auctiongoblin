@@ -386,12 +386,21 @@ local function belowMinimum(profit)
   setStatus(string.format("Best buy makes %s, under your %s minimum.", ns.Money(profit), ns.Money(ns.db.minProfit)))
 end
 
+-- Price limits for the selected entry. Rows opened from the Market window keep the trend
+-- signal's limits; scan results are re-evaluated with fresh item data.
+local function limitsFor(entry)
+  if entry.source == "market" and entry.maxBuy and entry.maxBuy > 0 then
+    return entry.resale, entry.maxBuy
+  end
+  return ns.Evaluate(entry.itemID, false)
+end
+
 local function onItemResults(itemKey)
   local entry = selected
   if not entry or not itemKey or itemKey.itemID ~= entry.itemID then
     return
   end
-  local resale, maxBuy = ns.Evaluate(entry.itemID, false)
+  local resale, maxBuy = limitsFor(entry)
   if not maxBuy then
     setStatus("No resale value for this item any more.")
     return
@@ -441,7 +450,7 @@ local function onCommodityResults(itemID)
   if not entry or itemID ~= entry.itemID then
     return
   end
-  local resale, maxBuy = ns.Evaluate(itemID, false)
+  local resale, maxBuy = limitsFor(entry)
   if not maxBuy then
     setStatus("No resale value for this item any more.")
     return

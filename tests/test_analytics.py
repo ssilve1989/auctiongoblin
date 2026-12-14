@@ -223,3 +223,29 @@ def test_analyse_house_end_to_end(tmp_path: Path):
     assert signal.min_price == 55000
     assert chart is not None
     assert len(chart.series.hours) == 80
+
+
+def test_backtest_ignores_zero_copper_listings():
+    prices = wobble(24 * 10)
+    mins = list(prices)
+    prices[24 * 5] = 60000  # a dip that fires BUY...
+    mins[24 * 5] = 0  # ...where the cheapest stack was listed for less than 1c each
+
+    bt = Backtest(RULES, step_h=1)
+    bt.add(series(prices, mins=mins), sold_per_day=20)
+
+    assert bt.result().signals == 0
+
+
+def test_analysis_is_labelled_with_the_snapshot_read_before_the_data(tmp_path: Path):
+    """A snapshot landing mid-analysis must not make the cache treat the result as current."""
+    store = Store(tmp_path / "db.sqlite")
+    for h in range(3):
+        store.ingest(111, "items", [Listing(h, 7, 1, 100000, "VERY_LONG")], T0 + h * HOUR, f"lm{h}")
+    before = store.latest_snapshot_id(111)
+    store.ingest(111, "items", [Listing(9, 7, 1, 100000, "VERY_LONG")], T0 + 3 * HOUR, "lm3")
+
+    analysis = analyse_house(store, 111, RULES, snapshot_id=before)
+
+    assert analysis is not None
+    assert analysis.snapshot_id == before

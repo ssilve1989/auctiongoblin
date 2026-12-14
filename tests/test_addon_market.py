@@ -174,8 +174,10 @@ def test_owned_auction_that_was_undercut_says_relist(lua):
     lua.execute(
         """
         C_Container = { GetContainerNumSlots = function() return 0 end }
+        Enum = { ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 } }
         C_AuctionHouse = {
           QueryOwnedAuctions = function() end,
+          GetItemCommodityStatus = function() return itemStatus or 1 end,
           GetNumOwnedAuctions = function() return 1 end,
           GetOwnedAuctionInfo = function()
             return { itemKey = { itemID = 1 }, status = 0, quantity = 2, buyoutAmount = 340000 }
@@ -197,3 +199,79 @@ def test_owned_auction_that_was_undercut_says_relist(lua):
     verdicts = list(lua.eval("verdicts").values())
     assert len(verdicts) == 1
     assert verdicts[0].startswith("Undercut")  # listed at 17g each, market cheapest is 15g
+
+
+OWNED_AUCTION = """
+    Enum = { ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 } }
+    C_Container = { GetContainerNumSlots = function() return 0 end }
+    C_AuctionHouse = {
+      QueryOwnedAuctions = function() end,
+      GetItemCommodityStatus = function() return itemStatus end,
+      GetNumOwnedAuctions = function() return 1 end,
+      GetOwnedAuctionInfo = function()
+        return { itemKey = { itemID = 4 }, status = 0, quantity = 200, buyoutAmount = 70000 }
+      end,
+    }
+    ns.ToggleMarket()
+    AuctionWhoreMarketFrame.tabs.mine.scripts.OnClick()
+"""
+
+
+def shown_count(lua) -> str:
+    return lua.eval("AuctionWhoreMarketFrame.count.text")
+
+
+def test_auction_with_unknown_item_type_waits_for_item_data(lua):
+    lua.execute("itemStatus = 0")
+    lua.execute(OWNED_AUCTION + 'fire("OWNED_AUCTIONS_UPDATED")')
+    unresolved = shown_count(lua)
+
+    lua.execute('itemStatus = 2; fire("GET_ITEM_INFO_RECEIVED", 4)')
+
+    assert unresolved == "nothing to show"  # not guessed as a 350c-per-unit item auction
+    assert shown_count(lua) == "1-1 of 1"
+
+
+def test_leaving_the_auction_house_forgets_listed_auctions(lua):
+    lua.execute("itemStatus = 2")
+    lua.execute(OWNED_AUCTION + 'fire("OWNED_AUCTIONS_UPDATED")')
+    listed = shown_count(lua)
+
+    lua.execute('fire("AUCTION_HOUSE_CLOSED")')
+
+    assert listed == "1-1 of 1"
+    assert shown_count(lua) == "nothing to show"
+    assert "open the auction house" in lua.eval("AuctionWhoreMarketFrame.summary.text")
+
+
+def test_undercut_advice_weighs_the_deposit(lua):
+    cheap, _ = lua.eval("ns.Recommend(1, 170000, 10)")
+    lua.execute("C_AuctionHouse = { CalculateCommodityDeposit = function(_, _, qty) return 5000 * qty end }")
+    costly, kept = lua.eval("ns.Recommend(1, 170000, 10)")  # 5g deposit against 1g minimum
+
+    assert cheap.startswith("Undercut: cancel")
+    assert costly.startswith("Undercut, but cancelling costs") and kept == 170000
+
+
+def test_data_age_comes_from_the_snapshot_not_the_export(lua):
+    lua.execute("AuctionWhoreData.houses[111].dataTime = GetServerTime() - 48 * 3600")
+
+    assert lua.eval("ns.DataAgeHours()") == 48
+    assert lua.eval("ns.Recommend(2, 80000, 5)")[0].startswith("Keep listed (prices 48h old)")
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [(1_783_000_000, 16), (1_797_000_000, 15)],  # July 2026 (EDT, UTC-4) and Dec 2026 (EST, UTC-5)
+)
+def test_local_hour_follows_daylight_saving(lua, monkeypatch, now, expected):
+    import time
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        lua.execute(f"date = os.date; time = function(t) if t then return os.time(t) end return {now} end")
+        assert lua.eval("ns.LocalHour(20)") == expected
+    finally:
+        monkeypatch.undo()
+        time.tzset()

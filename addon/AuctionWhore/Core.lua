@@ -112,7 +112,12 @@ function ns.LocalHour(utcHour)
   end
   local offset = 0
   if date and time then
-    offset = math.floor((time(date("*t")) - time(date("!*t"))) / 3600 + 0.5)
+    -- date("!*t") has isdst=false, so time() would read it as standard time and the
+    -- offset would be an hour off in summer; copy the local DST flag across.
+    local now = time()
+    local utc = date("!*t", now)
+    utc.isdst = date("*t", now).isdst
+    offset = math.floor((now - time(utc)) / 3600 + 0.5)
   end
   return (utcHour + offset) % 24
 end
@@ -172,7 +177,13 @@ function ns.Recommend(itemID, listedUnit, quantity)
       return string.format("Cancel: price is %.0f%% low; relist at normal later", -vs), s.fair
     end
     if s.minBuyout < listedUnit and s.minBuyout >= s.fair * 0.95 then
-      return "Undercut: cancel and relist at the lowest price", s.minBuyout
+      -- Relisting lower earns less per unit; it only buys a place at the front of the
+      -- queue. Worth it when the deposit is small next to what the listing is worth.
+      local value = s.minBuyout * quantity * keep
+      if deposit <= ns.db.minProfit and deposit <= value * 0.05 then
+        return "Undercut: cancel and relist at the lowest price", s.minBuyout
+      end
+      return string.format("Undercut, but cancelling costs ~%s deposit: keep listed", ns.Money(deposit)), listedUnit
     end
     if listedUnit < s.fair * 0.9 and s.action ~= "HOLD" and s.action ~= "AVOID" and worthRelisting(s.sellAt) then
       return "Underpriced: cancel and relist higher", s.sellAt
@@ -311,12 +322,19 @@ function ns.ParseMoney(text)
   return math.floor(total + 0.5)
 end
 
+-- Age of the prices themselves: the newest snapshot behind the selected house, not when
+-- Data.lua was written (the collector re-exports old data at startup).
 function ns.DataAgeHours()
   local data = AuctionWhoreData
-  if type(data) ~= "table" or not data.generated or not GetServerTime then
+  if type(data) ~= "table" or not GetServerTime then
     return nil
   end
-  return (GetServerTime() - data.generated) / 3600
+  local house = ns.House()
+  local stamp = (house and house.dataTime) or data.generated
+  if not stamp then
+    return nil
+  end
+  return (GetServerTime() - stamp) / 3600
 end
 
 -- Called whenever a setting changes so open windows can re-filter.

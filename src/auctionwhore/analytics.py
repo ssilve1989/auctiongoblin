@@ -348,11 +348,11 @@ class Backtest:
             if signal.action != "BUY":
                 continue
             future = s.market[i + 1 : since(s.hours, t + horizon_s + 1)]
-            if len(future) < 3:
-                continue
+            price = s.min_price[i]
+            if len(future) < 3 or price <= 0:
+                continue  # price 0: a stack sold for under 1c each, no meaningful return
             self.signals += 1
             last_signal = t
-            price = s.min_price[i]
             # The median, not the best, future price: you won't reliably sell at the peak.
             resale = statistics.median(future) * (1 - self.rules.cut)
             if resale > price:

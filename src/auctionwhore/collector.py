@@ -124,6 +124,7 @@ def export(config: Config, store: Store, log: Log, cache: AnalysisCache | None =
                 deals=deals,
                 signals=analysis.signals if analysis else {},
                 history_days=analysis.history_days if analysis else 0.0,
+                data_time=analysis.last_ts if analysis else None,
                 backtest=analysis.backtest if analysis else None,
             )
         )

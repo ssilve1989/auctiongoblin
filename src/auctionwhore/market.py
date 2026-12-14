@@ -48,7 +48,13 @@ def rules_for(config: Config, house_id: int) -> Rules:
     return Rules(cut=config.ah_cut(house_id), min_profit=config.min_profit_copper)
 
 
-def analyse_house(store: Store, house_id: int, rules: Rules) -> HouseAnalysis | None:
+def analyse_house(
+    store: Store, house_id: int, rules: Rules, snapshot_id: int | None = None
+) -> HouseAnalysis | None:
+    # Read the snapshot id before the data: if a snapshot lands mid-analysis, this result is
+    # labelled with the older id and the cache recomputes next time instead of keeping it.
+    if snapshot_id is None:
+        snapshot_id = store.latest_snapshot_id(house_id)
     span = store.data_span(house_id)
     if span is None:
         return None
@@ -70,7 +76,7 @@ def analyse_house(store: Store, house_id: int, rules: Rules) -> HouseAnalysis | 
 
     return HouseAnalysis(
         house_id=house_id,
-        snapshot_id=store.latest_snapshot_id(house_id),
+        snapshot_id=snapshot_id,
         computed_at=int(time.time()),
         first_ts=first_ts,
         last_ts=last_ts,
@@ -119,7 +125,7 @@ class AnalysisCache:
             cached = self._cache.get(house_id)
             if cached and cached.snapshot_id == latest:
                 return cached
-        analysis = analyse_house(store, house_id, rules_for(self._config, house_id))
+        analysis = analyse_house(store, house_id, rules_for(self._config, house_id), snapshot_id=latest)
         if analysis is not None:
             with self._lock:
                 self._cache[house_id] = analysis

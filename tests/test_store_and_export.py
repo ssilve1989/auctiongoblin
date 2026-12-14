@@ -179,3 +179,33 @@ def test_data_file_loads_past_lua_constant_limit():
     lua.execute(render("us", 2, T0, houses))
 
     assert lua.eval("AuctionWhoreData.houses[109].items[7999][7]") == houses[9].signals[7999].fair
+
+
+def test_concurrent_first_opens_of_an_old_database_both_succeed(tmp_path: Path):
+    import sqlite3
+    import threading
+
+    from auctionwhore.store import SCHEMA
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(SCHEMA)
+    old.close()
+    errors: list[BaseException] = []
+    start = threading.Barrier(4)
+
+    def open_store():
+        start.wait()
+        try:
+            Store(path).close()
+        except BaseException as e:  # noqa: BLE001 - collected for the assertion
+            errors.append(e)
+
+    threads = [threading.Thread(target=open_store) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    assert Store(path).conn.execute("PRAGMA user_version").fetchone() == (1,)

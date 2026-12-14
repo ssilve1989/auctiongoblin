@@ -19,6 +19,8 @@ local tab = "signals"
 local actionFilter = "BUY"
 local owned = {}         -- itemID -> { count = n in bags }
 local auctions = {}      -- itemID -> { count = units listed, unit = your lowest unit price }
+local auctionsKnown = false -- only true while the AH is open and owned auctions were read
+local auctionsUnresolved = false -- some auction's item data wasn't cached yet
 
 local SIGNAL_COLUMNS = {
   { key = "name", title = "Item", x = 28, width = 190, justify = "LEFT" },
@@ -92,22 +94,35 @@ local function readOwnedAuctions()
     return
   end
   wipe(auctions)
+  auctionsKnown = true
+  auctionsUnresolved = false
+  local status = Enum and Enum.ItemCommodityStatus
   for i = 1, AH.GetNumOwnedAuctions() do
     local info = AH.GetOwnedAuctionInfo(i)
     -- status 0 = active; sold auctions waiting in the mailbox are skipped.
     if info and info.itemKey and (info.status == nil or info.status == 0) and info.buyoutAmount then
       local itemID = info.itemKey.itemID
       local quantity = math.max(1, info.quantity or 1)
-      -- Commodity auctions report a unit price; item auctions the whole stack's buyout.
-      local isCommodity = AH.GetItemCommodityStatus and Enum and Enum.ItemCommodityStatus
-        and AH.GetItemCommodityStatus(itemID) == Enum.ItemCommodityStatus.Commodity
-      local unit = isCommodity and info.buyoutAmount or math.floor(info.buyoutAmount / quantity)
-      local entry = auctions[itemID] or { count = 0 }
-      entry.count = entry.count + quantity
-      if not entry.unit or unit < entry.unit then
-        entry.unit = unit
+      -- Commodity auctions report a unit price, item auctions the whole stack's buyout.
+      -- The status is Unknown until the item's data is cached: guessing would divide a
+      -- unit price by the quantity again, so skip it and re-read once the data arrives.
+      local kind = AH.GetItemCommodityStatus and AH.GetItemCommodityStatus(itemID)
+      local isCommodity = status and kind == status.Commodity
+      local isItem = status and kind == status.Item
+      if not status or (not isCommodity and not isItem) then
+        auctionsUnresolved = true
+        if C_Item and C_Item.RequestLoadItemDataByID then
+          C_Item.RequestLoadItemDataByID(itemID)
+        end
+      else
+        local unit = isCommodity and info.buyoutAmount or math.floor(info.buyoutAmount / quantity)
+        local entry = auctions[itemID] or { count = 0 }
+        entry.count = entry.count + quantity
+        if not entry.unit or unit < entry.unit then
+          entry.unit = unit
+        end
+        auctions[itemID] = entry
       end
-      auctions[itemID] = entry
     end
   end
 end
@@ -261,6 +276,9 @@ local function render()
     end
   else
     summary = "No collector data loaded."
+  end
+  if tab == "mine" and not auctionsKnown then
+    summary = summary .. " | open the auction house to include your auctions"
   end
   frame.summary:SetText(summary)
   frame.count:SetText(#entries > 0 and string.format("%d-%d of %d", offset + 1, math.min(offset + ROW_COUNT, #entries), #entries) or "nothing to show")
@@ -425,6 +443,7 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
+events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 events:RegisterEvent("BAG_UPDATE_DELAYED")
 events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:SetScript("OnEvent", function(_, event)
@@ -432,12 +451,25 @@ events:SetScript("OnEvent", function(_, event)
     if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
       C_AuctionHouse.QueryOwnedAuctions({})
     end
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    -- Auctions sell and expire while you're away; don't advise on a stale list.
+    wipe(auctions)
+    auctionsKnown = false
+    if frame and frame:IsShown() and tab == "mine" then
+      refresh()
+    end
   elseif event == "OWNED_AUCTIONS_UPDATED" then
     readOwnedAuctions()
     if frame and frame:IsShown() and tab == "mine" then
       refresh()
     end
   elseif event == "GET_ITEM_INFO_RECEIVED" then
+    if auctionsUnresolved and auctionsKnown then
+      readOwnedAuctions()
+      if frame and frame:IsShown() and tab == "mine" then
+        refresh()
+      end
+    end
     -- names arrive in bursts; one redraw covers them
     if frame and frame:IsShown() and not frame.namePending and C_Timer then
       frame.namePending = true

@@ -177,7 +177,7 @@ def parse_config(raw: dict[str, object]) -> Config:
         ruleset_id=_int(raw, "ruleset_id", defaults.ruleset_id),
         house_ids=tuple(house_ids_raw),
         addon_house_ids=tuple(addon_house_ids_raw),
-        dashboard_port=_int(raw, "dashboard_port", defaults.dashboard_port),
+        dashboard_port=_port(raw, "dashboard_port", defaults.dashboard_port),
         poll_minutes=max(5, _int(raw, "poll_minutes", defaults.poll_minutes)),
         addon_dir=Path(addon_dir_raw).expanduser() if addon_dir_raw else None,
         data_dir=Path(data_dir_raw).expanduser() if data_dir_raw else defaults.data_dir,
@@ -198,6 +198,13 @@ def _int(raw: dict[str, object], key: str, default: int) -> int:
     value = raw.get(key, default)
     if not isinstance(value, int) or isinstance(value, bool):
         raise ConfigError(f"{key} must be an integer")
+    return value
+
+
+def _port(raw: dict[str, object], key: str, default: int) -> int:
+    value = _int(raw, key, default)
+    if not 1 <= value <= 65535:
+        raise ConfigError(f"{key} must be between 1 and 65535")
     return value
 
 

@@ -88,3 +88,11 @@ def test_config_blackwater_cut_and_overrides(monkeypatch):
     assert config.ah_cut(117) == 0.15
     assert config.ah_cut(111) == 0.1
     assert config.ah_cut(113) == 0.05
+
+
+@pytest.mark.parametrize("port", [0, 87650])
+def test_config_rejects_impossible_dashboard_port(monkeypatch, port):
+    monkeypatch.delenv("BNET_CLIENT_ID", raising=False)
+
+    with pytest.raises(ConfigError, match="dashboard_port"):
+        parse_config({"client_id": "a", "client_secret": "b", "house_ids": [111], "dashboard_port": port})

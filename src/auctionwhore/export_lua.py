@@ -27,6 +27,7 @@ class HouseExport:
     signals: dict[int, Signal] = field(default_factory=dict)
     history_days: float = 0.0
     backtest: BacktestResult | None = None
+    data_time: int | None = None  # server time of the newest snapshot the prices came from
 
 
 # Lua 5.1 allows about 262k constants per function. Each house's items are written in
@@ -65,6 +66,8 @@ def render(region: str, ruleset_id: int, generated: int, houses: list[HouseExpor
         out.append("do")
         out.append(f"  local house = {{ name = {_lua_string(house.name)}, cut = {house.cut:g},")
         out.append(f"    historyDays = {house.history_days:.1f}, items = {{}}, deals = {{}} }}")
+        if house.data_time is not None:
+            out.append(f"  house.dataTime = {house.data_time}")
         if house.backtest is not None:
             bt = house.backtest
             out.append(
