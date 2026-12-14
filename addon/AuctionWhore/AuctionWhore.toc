@@ -3,7 +3,7 @@
 ## Title: AuctionWhore
 ## Notes: Auction house prices and a market-value sniper for WoW: Forever. Prices come from the auctionwhore collector.
 ## Author: auctionwhore
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: AuctionWhoreDB
 
 Data.lua
