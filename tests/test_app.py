@@ -73,7 +73,14 @@ def test_service_collects_then_stops_between_cycles(tmp_path: Path):
     def make_client(config: Config) -> BnetClient:
         return BnetClient("a", "b", "us", http=httpx.Client(transport=httpx.MockTransport(handler)))
 
-    config = Config(client_id="a", client_secret="b", house_ids=(111,), data_dir=tmp_path, poll_minutes=60)
+    config = Config(
+        client_id="a",
+        client_secret="b",
+        house_ids=(111,),
+        data_dir=tmp_path,
+        poll_minutes=60,
+        history_backfill=False,
+    )
     log = LogBuffer()
     service = CollectorService(log, lambda cache, store: [], make_client)
     service.start(config, AnalysisCache(config))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .analytics import (
@@ -18,15 +19,20 @@ from .analytics import (
     analyse,
     hour_profile,
     iter_series,
-    per_day,
     since,
 )
 from .config import Config
-from .store import Store
+from .history_sources import FlowCache
+from .hold import HoldAnalysis, SalesLookup, analyse_hold, quantile
+from .pricing import net_profit_per_unit
+from .store import ObservedDays, Store
 
 # Items not seen in the last few hours have no current price to act on.
 STALE_AFTER_S = 6 * 3600
 SALES_WINDOW_S = 7 * DAY
+HOLD_HISTORY_S = 50 * DAY  # daily history loaded for the hold analysis
+OWN_DOWNSIDE_H = 72
+FLIP_DAYS_OF_SALES = 2  # a flip buys at most two days' worth of sales
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,12 @@ class HouseAnalysis:
     last_ts: int
     signals: dict[int, Signal]
     backtest: BacktestResult
+    observed: ObservedDays  # watched time behind the sales figures
+
+    @property
+    def sales_trusted(self) -> bool:
+        """Own sales figures rest on at least a day of watched time for every kind."""
+        return self.observed.least >= 1.0
 
     @property
     def history_days(self) -> float:
@@ -61,6 +73,9 @@ def analyse_house(
     first_ts, last_ts = span
     sales_since = max(first_ts, last_ts - SALES_WINDOW_S)
     sold = store.units_sold(house_id, sales_since)
+    # Sales are only inferred between close snapshots of the same kind: divide by the
+    # time that covers.
+    observed = store.observed_days(house_id, sales_since)
 
     signals: dict[int, Signal] = {}
     backtest = Backtest(rules)
@@ -68,7 +83,7 @@ def analyse_house(
     for item_id, series in iter_series(store.item_history(house_id, last_ts - HISTORY_WINDOW_S)):
         if last_ts - series.hours[-1] > STALE_AFTER_S:
             continue
-        spd = per_day(sold.get(item_id, 0), sales_since, last_ts)
+        spd = sold.get(item_id, 0) / observed.for_item(item_id)
         recent = since(series.hours, series.hours[-1] - RANK_WINDOW_S)
         signals[item_id] = analyse(item_id, _tail(series, recent), spd, rules)
         if spd >= rules.min_sold_per_day:
@@ -82,6 +97,7 @@ def analyse_house(
         last_ts=last_ts,
         signals=signals,
         backtest=backtest.result(),
+        observed=observed,
     )
 
 
@@ -91,18 +107,108 @@ class ItemChart:
     series: Series
     sales_per_day: list[tuple[int, int]]  # (day start, units)
     hour_profile: dict[int, float] | None
+    daily: list[tuple[int, int, int, float, int]]  # (day, min, market, quantity, complete)
+    downside_pct: float | None  # worst-10% 72h outcome buying at the cheapest, after the cut
 
 
-def item_chart(store: Store, house_id: int, item_id: int, days: int = 14) -> ItemChart | None:
+def flip_downside(s: Series, cut: float, horizon_h: int = OWN_DOWNSIDE_H) -> float | None:
+    """The item's own worst-10% result of buying at the cheapest listing and selling at
+    the market value `horizon_h` later, after the cut. Needs about 5 days of hours."""
+    if len(s.hours) < 2 or s.hours[-1] - s.hours[0] < 5 * DAY:
+        return None
+    outcomes = []
+    for i, t in enumerate(s.hours):
+        j = since(s.hours, t + horizon_h * 3600)
+        if j >= len(s.hours) or s.hours[j] - t > (horizon_h + 3) * 3600:
+            continue
+        if s.min_price[i] > 0:
+            outcomes.append(s.market[j] * (1 - cut) / s.min_price[i] - 1)
+    if len(outcomes) < 24:
+        return None
+    return round(quantile(outcomes, 0.1) * 100, 1)
+
+
+@dataclass(frozen=True)
+class FlipPosition:
+    units: int
+    capital: int  # copper
+    profit: int  # after the cut, at the normal price
+    days_to_sell: float | None
+
+
+def flip_position(
+    book: list[tuple[int, int]], fair: int, sold_per_day: float, cut: float
+) -> FlipPosition | None:
+    """Buy the listings under the buy limit, cheapest first, up to two days of sales."""
+    cap = max(1, round(sold_per_day * FLIP_DAYS_OF_SALES))
+    units = cost = profit = 0
+    for price, quantity in book:
+        take = min(quantity, cap - units)
+        if take <= 0:
+            break
+        units += take
+        cost += take * price
+        profit += take * net_profit_per_unit(price, fair, cut)
+    if units == 0:
+        return None
+    days = round(units / sold_per_day, 1) if sold_per_day > 0 else None
+    return FlipPosition(units, cost, profit, days)
+
+
+def hold_sales(
+    own: HouseAnalysis | None,
+    flows: FlowCache,
+    key: Callable[[int], tuple[str, int, int, int]],
+    max_lookups: int,
+    budget_s: float,
+) -> SalesLookup:
+    """Sales per day for hold candidates: from our own collector once it has watched a
+    full day, otherwise from tk.gg, fetching at most `max_lookups` items within
+    `budget_s` (cached answers are free)."""
+    trusted = own is not None and own.sales_trusted
+    deadline = time.monotonic() + budget_s
+    lookups = 0
+
+    def lookup(item_id: int) -> tuple[float | None, str | None]:
+        nonlocal lookups
+        if trusted and own is not None and item_id in own.signals:
+            return own.signals[item_id].sold_per_day, "own"
+        found, flow = flows.cached(key(item_id))
+        if not found and lookups < max_lookups and time.monotonic() < deadline:
+            lookups += 1
+            flow = flows.get(key(item_id))
+        if flow is not None and flow.sold_per_day is not None:
+            return flow.sold_per_day, "tk.gg"
+        return None, None
+
+    return lookup
+
+
+def item_chart(
+    store: Store, house_id: int, item_id: int, cut: float = 0.05, days: int = 14
+) -> ItemChart | None:
     span = store.data_span(house_id)
-    if span is None:
+    daily = store.single_item_daily(house_id, item_id, int(time.time()) - HOLD_HISTORY_S)
+    if span is None and not daily:
         return None
-    start = span[1] - days * DAY
-    series = next(iter_series(store.single_item_history(house_id, item_id, start)), None)
-    if series is None:
+    s = Series()
+    sales: list[tuple[int, int]] = []
+    if span is not None:
+        start = span[1] - days * DAY
+        found = next(iter_series(store.single_item_history(house_id, item_id, start)), None)
+        if found is not None:
+            s = found[1]
+            sales = store.daily_sales(house_id, item_id, start)
+    if not s.hours and not daily:
         return None
-    _, s = series
-    return ItemChart(item_id, s, store.daily_sales(house_id, item_id, start), hour_profile(s.hours, s.market))
+    return ItemChart(
+        item_id,
+        s,
+        sales,
+        hour_profile(s.hours, s.market) if s.hours else None,
+        daily,
+        flip_downside(s, cut),
+    )
 
 
 def _tail(s: Series, start: int) -> Series:
@@ -129,4 +235,27 @@ class AnalysisCache:
         if analysis is not None:
             with self._lock:
                 self._cache[house_id] = analysis
+        return analysis
+
+
+class HoldCache:
+    """Per-house hold analysis, recomputed when the daily history changes."""
+
+    def __init__(self, config: Config) -> None:
+        self._config = config
+        self._lock = threading.Lock()
+        self._cache: dict[int, HoldAnalysis] = {}
+
+    def cached(self, house_id: int, version: int) -> HoldAnalysis | None:
+        with self._lock:
+            hit = self._cache.get(house_id)
+        return hit if hit and hit.version == version else None
+
+    def compute(
+        self, house_id: int, version: int, rows: list[tuple[int, int, int, int, int, float, int]]
+    ) -> HoldAnalysis:
+        """Analyse rows read under the caller's lock; the analysis itself needs none."""
+        analysis = analyse_hold(rows, house_id, self._config.ah_cut(house_id), version)
+        with self._lock:
+            self._cache[house_id] = analysis
         return analysis

@@ -283,11 +283,6 @@ def _decide(
     return "FAIR", "near normal price"
 
 
-def per_day(total_units: int, start: int, end: int) -> float:
-    """Units per day over [start, end], never dividing by less than a day."""
-    return total_units / max(1.0, (end - start) / DAY)
-
-
 @dataclass(frozen=True)
 class BacktestResult:
     signals: int  # times the BUY rule fired (at most once per item per day)

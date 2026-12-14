@@ -45,6 +45,7 @@ class Config:
     auto_update: bool = True
     github_token: str = ""
     update_repo: str = DEFAULT_UPDATE_REPO
+    history_backfill: bool = True  # fill past days from Umbral Market (US/EU)
 
     @property
     def has_credentials(self) -> bool:
@@ -123,6 +124,10 @@ auto_update = {auto_update}
 github_token = {github_token}
 update_repo = {update_repo}
 
+# Fill in up to ~35 days of daily price history from Umbral Market (US and EU only),
+# so multi-day analysis works without weeks of collecting. Shown with their credit link.
+history_backfill = {history_backfill}
+
 # Override the auction house cut for a house, e.g. "111" = 0.05
 [cuts]
 {cuts}"""
@@ -163,6 +168,7 @@ def render_config(config: Config) -> str:
         auto_update="true" if config.auto_update else "false",
         github_token=toml_str(config.github_token),
         update_repo=toml_str(config.update_repo),
+        history_backfill="true" if config.history_backfill else "false",
         cuts="".join(f"{toml_str(str(h))} = {cut!r}\n" for h, cut in sorted(config.cut_overrides.items())),
     )
 
@@ -252,6 +258,9 @@ def parse_config(raw: dict[str, object], require_credentials: bool = True) -> Co
     auto_update = raw.get("auto_update", True)
     if not isinstance(auto_update, bool):
         raise ConfigError("auto_update must be true or false")
+    history_backfill = raw.get("history_backfill", True)
+    if not isinstance(history_backfill, bool):
+        raise ConfigError("history_backfill must be true or false")
 
     defaults = Config(client_id=client_id, client_secret=client_secret)
     return Config(
@@ -271,6 +280,7 @@ def parse_config(raw: dict[str, object], require_credentials: bool = True) -> Co
         auto_update=auto_update,
         github_token=os.environ.get("AUCTIONWHORE_GITHUB_TOKEN") or _str(raw, "github_token"),
         update_repo=update_repo,
+        history_backfill=history_backfill,
     )
 
 

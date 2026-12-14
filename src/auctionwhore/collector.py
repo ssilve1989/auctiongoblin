@@ -9,14 +9,20 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Protocol
 
+import httpx
+
+from .analytics import DAY
 from .bnet import BnetClient, BnetError, FetchResult
 from .config import Config
 from .export_lua import HouseExport, render, write_atomic
+from .history_sources import SUPPORTED_REGIONS, HistoryError, fetch_umbral_house
 from .listings import Kind, parse_auctions
 from .market import AnalysisCache
 from .store import Store
 
 Log = Callable[[str], None]
+BACKFILL_EVERY_S = 20 * 3600  # Umbral's daily rows change once a day; one fetch per house
+BACKFILL_RETRY_S = 3600  # after a failed fetch
 
 
 class NameSource(Protocol):
@@ -210,3 +216,40 @@ def fill_names(
         note = f", {unnamed} unknown to Blizzard (retried weekly)" if unnamed else ""
         log(f"looked up {looked_up} item names{note}; {left} still to look up")
     return looked_up
+
+
+def backfill_history(
+    config: Config, store: Store, http: httpx.Client, log: Log, now: int | None = None
+) -> bool:
+    """Fetch Umbral Market's daily history for each tracked house about once a day.
+    Returns True if any house was refreshed."""
+    if not config.history_backfill or config.region not in SUPPORTED_REGIONS:
+        return False
+    now = int(time.time()) if now is None else now
+    changed = False
+    for house_id in config.house_ids:
+        if not store.backfill_due(house_id, now):
+            continue
+        try:
+            rows = fetch_umbral_house(http, config.region, house_id)
+        except HistoryError as exc:
+            log(f"house {house_id} history backfill: {exc} (retrying in an hour)")
+            store.record_backfill(house_id, now, now + BACKFILL_RETRY_S)
+            continue
+        saved = store.save_daily(house_id, rows, "umbral")
+        store.record_backfill(house_id, now, now + BACKFILL_EVERY_S)
+        if not rows:
+            log(f"house {house_id}: Umbral Market has no history for this house")
+            continue
+        changed = True
+        log(f"house {house_id}: history backfill from Umbral Market, {len(rows)} daily rows ({saved} stored)")
+    return changed
+
+
+def rollup_days(config: Config, store: Store) -> None:
+    """Summarise our own snapshots into daily rows (where Umbral has nothing better),
+    from the day before the last one summarised: that day may have filled in since, and
+    a restart doesn't re-aggregate the whole history."""
+    for house_id in config.house_ids:
+        latest = store.latest_own_day(house_id)
+        store.rollup_own_days(house_id, latest - DAY if latest is not None else 0)

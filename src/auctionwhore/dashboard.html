@@ -88,6 +88,16 @@
   .notice.err { border-color: #6b2c27; background: #2a1715; color: #f0b4ad; }
   .notice.ok { border-color: #1f5c3d; background: #12261b; color: #9fe0bd; }
   .savebar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); display: flex; gap: 10px; align-items: center; }
+  .vcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .vcard { padding: 10px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+  .vcard h4 { margin: 0 0 6px; font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .vcard .kv { font-size: 12px; }
+  .verdict { font-size: 11px; padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+  .verdict.ok { background: var(--buy); color: #111; } .verdict.no { background: var(--line); color: var(--muted); } .verdict.exp { background: var(--hold); color: #111; }
+  .strategy { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line); }
+  tr.unvalidated td { opacity: .55; }
+  .credit { color: var(--muted); font-size: 11px; margin-top: 8px; }
+  .credit a { color: var(--muted); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -110,7 +120,19 @@
 </header>
 <main id="view-market">
   <section>
+    <div class="toolbar">
+      <nav class="tabs" id="modes">
+        <button data-mode="flip" class="on" title="Buy under-priced listings and relist within hours to a couple of days">Flip</button>
+        <button data-mode="hold" title="Buy and hold for days, betting on a recovery or a continuing rise">Hold</button>
+      </nav>
+      <span id="holdControls" class="row" hidden>
+        <select id="horizon"><option value="3">Hold 3 days</option><option value="7">Hold 7 days (experimental)</option></select>
+        <label class="meta"><input type="checkbox" id="showUnvalidated"> Show unvalidated strategies</label>
+      </span>
+      <span class="grow"></span>
+    </div>
     <div class="cards" id="cards"></div>
+    <div id="holdSummary" hidden></div>
     <div class="toolbar">
       <input id="search" placeholder="Search items by name or ID" autocomplete="off">
       <span class="meta" id="count"></span>
@@ -119,6 +141,7 @@
       <thead><tr id="head"></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
+    <div class="credit">Price history: <a href="https://umbralmarket.com/forever" target="_blank" rel="noopener">Data by Umbral Market</a> · Sales for single items: <a href="https://auctionhouse.tk.gg/" target="_blank" rel="noopener">auctionhouse.tk.gg</a></div>
   </section>
   <aside id="detail"><div class="empty">Select an item to see its chart.</div></aside>
 </main>
@@ -175,6 +198,7 @@
       <label for="sMinProfit">Min profit per purchase (gold)</label><input type="number" id="sMinProfit" min="0" step="0.01" style="max-width:120px">
       <label for="sMinConf">Min confidence (0-1)</label><input type="number" id="sMinConf" min="0" max="1" step="0.05" style="max-width:120px">
       <label for="sPort">Dashboard port</label><input type="number" id="sPort" min="1" max="65535" step="1" style="max-width:120px">
+      <label for="sBackfill">Price history</label><label style="color:var(--text)"><input type="checkbox" id="sBackfill"> Fill in ~35 days of daily history from <a href="https://umbralmarket.com/forever" target="_blank" rel="noopener">Umbral Market</a> (US and EU) for the Hold view</label>
     </div>
   </div>
   <div class="panel">
@@ -215,9 +239,32 @@ const COLUMNS = [
   { key: "sold_per_day", label: "Sold/day", fmt: (s) => s.sold_per_day.toFixed(1) },
   { key: "supply_ratio", label: "Supply", fmt: (s) => s.supply_ratio.toFixed(2) + "x" },
   { key: "profit_per_unit", label: "Buy profit/unit", fmt: (s) => (s.action === "BUY" ? money(s.profit_per_unit) : '<span class="meta">-</span>') },
+  { key: "flipCapital", label: "Capital", fmt: (s) => (s.flip ? `${money(s.flip.capital)} <span class="meta">(${s.flip.units})</span>` : '<span class="meta">-</span>') },
+  { key: "flipDays", label: "Days to sell", fmt: (s) => (s.flip && s.flip.days_to_sell != null ? s.flip.days_to_sell.toFixed(1) : '<span class="meta">-</span>') },
+  { key: "flipProfit", label: "Exp. profit", fmt: (s) => (s.flip ? money(s.flip.profit) : '<span class="meta">-</span>') },
+];
+const STRATEGY_HELP = {
+  dip: "Dip: well under its own 14-day normal and not sliding. Bet: it recovers.",
+  momentum: "Momentum: rising for a week, not yet stretched, supply not flooding in. Bet: the rise continues.",
+};
+const HOLD_COLUMNS = [
+  { key: "name", label: "Item", cls: "l", fmt: (c) => esc(c.name || "Item " + c.item_id) },
+  { key: "strategy", label: "Strategy", cls: "l", fmt: (c) => `<span class="strategy" title="${STRATEGY_HELP[c.strategy]}">${c.strategy}</span>` },
+  { key: "entry", label: "Price", fmt: (c) => money(c.entry) },
+  { key: "fair", label: "Normal (14d)", fmt: (c) => money(c.fair) },
+  { key: "gap_pct", label: "vs normal", fmt: (c) => pct(c.gap_pct) },
+  { key: "trend_pct_day", label: "Trend/day", fmt: (c) => pct(c.trend_pct_day) },
+  { key: "range_pct", label: "30d range", fmt: (c) => c.range_pct.toFixed(0) + "%" },
+  { key: "volatility_pct", label: "Volatility", fmt: (c) => c.volatility_pct.toFixed(1) + "%" },
+  { key: "ownP10", label: "Worst 10%", fmt: (c) => (c.own ? pct(c.own.p10_pct) : '<span class="meta">-</span>') },
+  { key: "soldPerDay", label: "Sold/day", fmt: (c) => `${c.soldPerDay.toFixed(1)}${c.salesSource === "tk.gg" ? '<span class="meta">*</span>' : ""}` },
+  { key: "daysToSell", label: "Days to sell", fmt: (c) => (c.position ? c.position.days_to_sell.toFixed(1) : "-") },
+  { key: "capital", label: "Capital", fmt: (c) => (c.position ? `${money(c.position.capital)} <span class="meta">(${c.position.units})</span>` : "-") },
+  { key: "expProfit", label: "Exp. profit", fmt: (c) => (c.position && c.position.expected_profit != null ? money(c.position.expected_profit) : '<span class="meta">-</span>') },
 ];
 
-const state = { house: null, data: null, filter: null, search: "", sort: "score", desc: true, selected: null };
+const state = { house: null, data: null, filter: null, search: "", flipSort: { key: "score", desc: true }, selected: null,
+  mode: ["#flip", "#hold"].includes(location.hash) ? location.hash.slice(1) : localStorage.getItem("aw.mode") || "flip", hold: null, horizon: 3, showUnvalidated: false, holdSort: { key: "score", desc: true } };
 const $ = (id) => document.getElementById(id);
 
 function esc(text) {
@@ -279,7 +326,7 @@ async function loadAnalysis() {
     state.data = await getJSON(`/api/analysis?house=${state.house}`);
   } catch (e) {
     state.data = null;
-    $("rows").innerHTML = `<tr><td class="empty" colspan="${COLUMNS.length}">No data for this house yet.</td></tr>`;
+    if (state.mode === "flip") $("rows").innerHTML = `<tr><td class="empty" colspan="${COLUMNS.length}">No data for this house yet.</td></tr>`;
     return;
   }
   for (const s of state.data.signals) {
@@ -287,11 +334,123 @@ async function loadAnalysis() {
     // Default ordering: strongest actionable signals first.
     const weight = { BUY: 4, SELL: 3, HOLD: 2, AVOID: 0, FAIR: 1, NEW: 0 }[s.action];
     s.score = weight * 1e12 + Math.max(0, s.profit_per_unit) * Math.max(1, s.sold_per_day) + Math.abs(s.z);
+    s.flipCapital = s.flip ? s.flip.capital : -1;
+    s.flipDays = s.flip && s.flip.days_to_sell != null ? s.flip.days_to_sell : -1;
+    s.flipProfit = s.flip ? s.flip.profit : -1e15;
   }
   renderHeader();
-  renderCards();
-  renderTable();
+  if (state.mode === "flip") { renderCards(); renderTable(); }
   if (state.selected) loadItem(state.selected);
+}
+
+let holdRequest = 0;
+async function loadHold() {
+  if (state.house == null) return;
+  const request = ++holdRequest;
+  const current = () => request === holdRequest && state.mode === "hold";  // drop stale answers
+  if (!state.hold || state.hold.house !== state.house || state.hold.horizon !== state.horizon) {
+    $("rows").innerHTML = `<tr><td class="empty" colspan="${HOLD_COLUMNS.length}">Analysing price history and looking up sales...</td></tr>`;
+  }
+  let hold;
+  try {
+    hold = await getJSON(`/api/hold?house=${state.house}&horizon=${state.horizon}`);
+  } catch (e) {
+    if (!current()) return;
+    state.hold = null;
+    $("rows").innerHTML = `<tr><td class="empty" colspan="${HOLD_COLUMNS.length}">Could not load the hold analysis: ${esc(e.message)}</td></tr>`;
+    return;
+  }
+  if (!current()) return;
+  state.hold = hold;
+  for (const c of state.hold.candidates) {
+    c.ownP10 = c.own ? c.own.p10_pct : -1e9;
+    c.daysToSell = c.position ? c.position.days_to_sell : 1e9;
+    c.capital = c.position ? c.position.capital : 0;
+    c.expProfit = c.position && c.position.expected_profit != null ? c.position.expected_profit : -1e15;
+  }
+  renderHoldSummary();
+  renderHoldTable();
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  localStorage.setItem("aw.mode", mode);
+  for (const b of $("modes").children) b.classList.toggle("on", b.dataset.mode === mode);
+  $("holdControls").hidden = mode !== "hold";
+  $("holdSummary").hidden = mode !== "hold";
+  $("cards").hidden = mode !== "flip";
+  $("backtest").hidden = mode !== "flip";
+  if (mode === "hold") loadHold();
+  else if (state.data) { renderCards(); renderTable(); }
+}
+
+function verdict(v) {
+  if (v.validated) return state.hold.experimental ? '<span class="verdict exp">validated, thin evidence</span>' : '<span class="verdict ok">validated</span>';
+  return '<span class="verdict no">not validated</span>';
+}
+
+function whyNot(v) {
+  if (v.validated) return "";
+  if (v.days < 8) return `Only ${v.days} past days to test on; needs 8.`;
+  const reasons = [];
+  if (v.ci_low_pct <= 0) reasons.push("the average result could plausibly be a loss");
+  if (v.excess_pct <= 0) reasons.push("it did no better than the market as a whole");
+  if (v.hit_rate < 0.5) reasons.push(`only ${(v.hit_rate * 100).toFixed(0)}% of picks made money (a few big winners carry the average)`);
+  return "Not validated: " + reasons.join("; ") + ".";
+}
+
+function renderHoldSummary() {
+  const h = state.hold;
+  if (!h.available) {
+    $("holdSummary").innerHTML = `<div class="notice">${h.backfill
+      ? "No daily price history yet. The collector fetches it from Umbral Market on its next check; it needs your collector running."
+      : "No daily price history yet. Turn on history backfill in Settings (US and EU), or let the collector run for a couple of weeks."}</div>`;
+    return;
+  }
+  const days = Math.round((h.lastDay - h.firstDay) / 86400) + 1;
+  const cards = ["dip", "momentum"].map((s) => {
+    const v = h.validations[s];
+    return `<div class="vcard"><h4><span class="strategy">${s}</span> ${verdict(v)}</h4>
+      <div class="meta" style="margin-bottom:6px">${STRATEGY_HELP[s]}</div>
+      <div class="kv">
+        <div><span>Avg result, ${h.horizon}d</span><span>${pct(v.mean_net_pct)}</span></div>
+        <div><span>90% range</span><span>${pct(v.ci_low_pct)} to ${pct(v.ci_high_pct)}</span></div>
+        <div><span>Picks profitable</span><span>${(v.hit_rate * 100).toFixed(0)}%</span></div>
+        <div><span>Worst 10%</span><span>${pct(v.p10_pct)}</span></div>
+        <div><span>vs whole market</span><span>${pct(v.excess_pct)}</span></div>
+        <div><span>Evidence</span><span>${v.days} days, ~${v.periods} periods</span></div>
+      </div>
+      ${v.validated ? "" : `<div class="meta" style="margin-top:6px">${whyNot(v)}</div>`}</div>`;
+  }).join("");
+  $("holdSummary").innerHTML = `<div class="meta" style="margin-bottom:6px">Replayed on ${days} days of daily history (to ${new Date(h.lastDay * 1000).toLocaleDateString()}): each day, buy the top 20 picks at market value, sell ${h.horizon} days later after the ${(state.data ? state.data.cut * 100 : 5).toFixed(0)}% cut, a 2% undercut and 1% relist costs.${h.experimental ? " <b>7-day holds rest on very few independent periods: treat as a hint.</b>" : ""}</div>
+    <div class="vcards">${cards}</div>`;
+}
+
+function visibleHold() {
+  const rows = state.hold.candidates.filter((c) => (state.showUnvalidated || c.validated) && matchesSearch(c));
+  return sortRows(rows, state.holdSort.key, state.holdSort.desc);
+}
+
+function renderHoldTable() {
+  const h = state.hold;
+  renderHead(HOLD_COLUMNS, state.holdSort, renderHoldTable);
+  if (!h || !h.available) { $("rows").innerHTML = ""; $("count").textContent = ""; return; }
+  const rows = visibleHold();
+  const anyValidated = Object.values(h.validations).some((v) => v.validated);
+  const hidden = [];
+  if (h.unknownSales) hidden.push(`${h.unknownSales} with unknown sales`);
+  if (h.illiquid) hidden.push(`${h.illiquid} selling under 1 a day`);
+  const unvalidated = state.showUnvalidated ? 0 : h.candidates.filter((c) => !c.validated).length;
+  if (unvalidated) hidden.push(`${unvalidated} from unvalidated strategies`);
+  $("count").textContent = `${rows.length} candidates` + (hidden.length ? ` · hidden: ${hidden.join(", ")}` : "") + " · * sales from auctionhouse.tk.gg";
+  if (!rows.length) {
+    const msg = !anyValidated && !state.showUnvalidated
+      ? "Neither strategy has proven itself on past data for this holding period, so nothing is ranked. Tick \"Show unvalidated strategies\" to see the candidates anyway."
+      : "No candidates right now.";
+    $("rows").innerHTML = `<tr><td class="empty" colspan="${HOLD_COLUMNS.length}">${msg}</td></tr>`;
+    return;
+  }
+  renderRows(HOLD_COLUMNS, rows, (c) => (c.validated ? "" : "unvalidated"));
 }
 
 function renderHeader() {
@@ -299,7 +458,7 @@ function renderHeader() {
   $("span").textContent = `${d.historyDays} days of history, data ${ago(d.lastTs)}, cut ${(d.cut * 100).toFixed(0)}%, min profit ${moneyText(d.minProfit)}`;
   const bt = d.backtest;
   $("backtest").innerHTML = bt.signals >= 10
-    ? `BUY backtest: <b>${(bt.hitRate * 100).toFixed(0)}%</b> profitable, median <b>${bt.medianReturnPct > 0 ? "+" : ""}${bt.medianReturnPct}%</b> over ${bt.signals} signals`
+    ? `House-wide BUY backtest: <b>${(bt.hitRate * 100).toFixed(0)}%</b> profitable, median <b>${bt.medianReturnPct > 0 ? "+" : ""}${bt.medianReturnPct}%</b> over ${bt.signals} signals`
     : `BUY backtest: not enough history yet (${bt.signals} signals). Treat signals as unvalidated.`;
 }
 
@@ -315,37 +474,49 @@ function renderCards() {
   }
 }
 
-function visibleSignals() {
+function matchesSearch(row) {
   const q = state.search.trim().toLowerCase();
-  let rows = state.data.signals.filter((s) =>
-    (!state.filter || s.action === state.filter) &&
-    (!q || String(s.item_id) === q || (s.name || "").toLowerCase().includes(q)));
-  const key = state.sort, dir = state.desc ? -1 : 1;
-  rows.sort((a, b) => {
-    const av = key === "name" ? (a.name || "") : a[key], bv = key === "name" ? (b.name || "") : b[key];
-    return av < bv ? -dir : av > bv ? dir : 0;
-  });
-  return rows;
+  return !q || String(row.item_id) === q || (row.name || "").toLowerCase().includes(q);
 }
 
-function renderTable() {
-  $("head").innerHTML = COLUMNS.map((c) =>
-    `<th class="${c.cls || ""} ${state.sort === c.key ? "sorted" : ""}" data-key="${c.key}">${c.label}${state.sort === c.key ? (state.desc ? " ▾" : " ▴") : ""}</th>`).join("");
+function sortRows(rows, key, desc) {
+  const dir = desc ? -1 : 1;
+  const value = (r) => (key === "name" ? r.name || "" : r[key]);
+  return rows.sort((a, b) => (value(a) < value(b) ? -dir : value(a) > value(b) ? dir : 0));
+}
+
+// Sortable header for `columns`; `sort` is {key, desc}, `rerender` redraws after a click.
+function renderHead(columns, sort, rerender) {
+  $("head").innerHTML = columns.map((c) =>
+    `<th class="${c.cls || ""} ${sort.key === c.key ? "sorted" : ""}" data-key="${c.key}">${c.label}${sort.key === c.key ? (sort.desc ? " ▾" : " ▴") : ""}</th>`).join("");
   for (const th of $("head").children) {
     th.onclick = () => {
       const key = th.dataset.key;
-      state.desc = state.sort === key ? !state.desc : key !== "name";
-      state.sort = key; renderTable();
+      sort.desc = sort.key === key ? !sort.desc : key !== "name";
+      sort.key = key; rerender();
     };
   }
+}
+
+function renderRows(columns, rows, rowClass = () => "") {
+  $("rows").innerHTML = rows.map((r) =>
+    `<tr data-id="${r.item_id}" class="${r.item_id === state.selected ? "sel" : ""} ${rowClass(r)}">${columns.map((c) => `<td class="${c.cls || ""}">${c.fmt(r)}</td>`).join("")}</tr>`).join("");
+  for (const tr of $("rows").children) tr.onclick = () => loadItem(Number(tr.dataset.id));
+}
+
+function visibleSignals() {
+  const rows = state.data.signals.filter((s) => (!state.filter || s.action === state.filter) && matchesSearch(s));
+  return sortRows(rows, state.flipSort.key, state.flipSort.desc);
+}
+
+function renderTable() {
+  renderHead(COLUMNS, state.flipSort, renderTable);
   const rows = visibleSignals();
   const shown = rows.slice(0, 500);
   const unnamed = state.search.trim() ? state.data.signals.filter((s) => !s.name).length : 0;
   $("count").textContent = `${rows.length.toLocaleString()} items${rows.length > shown.length ? " (showing 500)" : ""}` +
     (unnamed ? ` · ${unnamed.toLocaleString()} items have no name yet and only match by item ID` : "");
-  $("rows").innerHTML = shown.map((s) =>
-    `<tr data-id="${s.item_id}" class="${s.item_id === state.selected ? "sel" : ""}">${COLUMNS.map((c) => `<td class="${c.cls || ""}">${c.fmt(s)}</td>`).join("")}</tr>`).join("");
-  for (const tr of $("rows").children) tr.onclick = () => loadItem(Number(tr.dataset.id));
+  renderRows(COLUMNS, shown);
 }
 
 async function loadItem(itemId) {
@@ -377,7 +548,7 @@ function renderDetail(item) {
   const name = item.name || `Item ${item.itemId}`;
   $("detail").innerHTML = `
     <h2>${esc(name)} ${s ? `<span class="badge ${s.action}">${s.action}</span>` : ""}</h2>
-    <div class="meta">#${item.itemId} · <a href="https://www.wowhead.com/classic/item=${item.itemId}" target="_blank" rel="noopener">Wowhead</a></div>
+    <div class="meta">#${item.itemId} · <a href="https://www.wowhead.com/classic/item=${item.itemId}" target="_blank" rel="noopener">Wowhead</a> · <a href="https://umbralmarket.com/forever/item/${item.itemId}" target="_blank" rel="noopener">Umbral Market</a></div>
     <div class="advice">${advice(s)}</div>
     ${s ? `<div class="kv">
       <div><span>Cheapest</span><span>${money(s.min_price)}</span></div>
@@ -390,33 +561,67 @@ function renderDetail(item) {
       <div><span>Sold/day</span><span>${s.sold_per_day.toFixed(1)}</span></div>
       <div><span>Listed</span><span>${s.quantity.toLocaleString()}</span></div>
       <div><span>Supply</span><span>${s.supply_ratio.toFixed(2)}x normal</span></div>
+      ${item.downsidePct != null ? `<div><span title="Worst 10% of past 72-hour flips: bought at the cheapest, sold at market value after the cut">Flip worst 10%</span><span>${pct(item.downsidePct)}</span></div>` : ""}
     </div>` : ""}
-    <h3>Price, 14 days</h3>${priceChart(item, s)}
+    ${item.tkSalesPerDay != null ? `<div class="meta" style="margin-top:6px">Sold/day per auctionhouse.tk.gg (7 days): <b>${item.tkSalesPerDay.toFixed(1)}</b></div>` : ""}
+    ${item.daily.length >= 2 ? `<h3>Market value, daily (${item.daily.length} days)</h3>${dailyChart(item.daily)}
+    <div class="legend"><span><i style="background:var(--gold)"></i>market</span><span><i style="background:var(--fair)"></i>cheapest</span><span class="meta">hollow dots: partial days</span></div>` : ""}
+    ${item.hours.length ? `<h3>Price, hourly (your collector)</h3>${priceChart(item, s)}
     <div class="legend"><span><i style="background:var(--gold)"></i>market</span><span><i style="background:var(--fair)"></i>cheapest</span><span><i style="background:var(--muted)"></i>normal</span><span><i style="background:var(--buy)"></i>buy below</span></div>
     <h3>Units listed</h3>${barChart(item.hours.map((h, i) => [h, item.quantity[i]]), 60, "var(--silver)")}
     <h3>Units sold per day (inferred)</h3>${item.salesPerDay.length ? barChart(item.salesPerDay, 60, "var(--buy)", true) : '<div class="meta">No sales seen yet.</div>'}
-    <h3>Price by hour of day (your time)</h3>${hourChart(item.hourProfile)}`;
+    <h3>Price by hour of day (your time)</h3>${hourChart(item.hourProfile)}` : '<div class="meta" style="margin-top:10px">Your collector hasn\'t seen this item yet.</div>'}`;
 }
 
 function scaleFn(min, max, a, b) { const span = max - min || 1; return (v) => a + (v - min) / span * (b - a); }
 
-function priceChart(item, s) {
-  const W = 408, H = 170, P = { l: 52, r: 6, t: 8, b: 18 };
-  if (item.hours.length < 2) return '<div class="meta">Not enough data.</div>';
-  const values = item.market.concat(item.min, s ? [s.fair, s.buy_below] : []);
+// Price lines over time: `lines` are {values, color, width, opacity}; `extra` widens the
+// y range; `xLabels(x)` and `overlay(x, y)` add axis labels and marks.
+function lineChart(times, lines, { H, extra = [], xLabels, overlay = () => "" }) {
+  const W = 408, P = { l: 52, r: 6, t: 8, b: 18 };
+  const values = lines.flatMap((l) => l.values).concat(extra);
   const lo = Math.min(...values) * 0.97, hi = Math.max(...values) * 1.03;
-  const x = scaleFn(item.hours[0], item.hours[item.hours.length - 1], P.l, W - P.r), y = scaleFn(lo, hi, H - P.b, P.t);
-  const path = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(item.hours[i]).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  const hline = (v, color, dash) => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="${color}" stroke-dasharray="${dash}" />`;
+  const x = scaleFn(times[0], times[times.length - 1], P.l, W - P.r), y = scaleFn(lo, hi, H - P.b, P.t);
+  const path = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(times[i]).toFixed(1)},${y(v).toFixed(1)}`).join("");
   const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<text x="${P.l - 4}" y="${y(v) + 3}" text-anchor="end">${moneyText(v)}</text>`).join("");
-  const days = [];
-  for (let t = item.hours[0] - (item.hours[0] % 86400) + 86400; t < item.hours[item.hours.length - 1]; t += 86400 * 2) {
-    days.push(`<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}</text>`);
-  }
-  return `<svg width="100%" viewBox="0 0 ${W} ${H}">${ticks}${days.join("")}
-    ${s ? hline(s.fair, "var(--muted)", "4 3") + hline(s.buy_below, "var(--buy)", "2 3") : ""}
-    <path d="${path(item.min)}" fill="none" stroke="var(--fair)" stroke-width="1" opacity=".8"/>
-    <path d="${path(item.market)}" fill="none" stroke="var(--gold)" stroke-width="1.6"/></svg>`;
+  const paths = lines.map((l) => `<path d="${path(l.values)}" fill="none" stroke="${l.color}" stroke-width="${l.width}" opacity="${l.opacity || 1}"/>`).join("");
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}">${ticks}${xLabels(x, H)}${paths}${overlay(x, y, P.l, W - P.r)}</svg>`;
+}
+
+const PRICE_LINES = (mins, market) => [
+  { values: mins, color: "var(--fair)", width: 1, opacity: 0.8 },
+  { values: market, color: "var(--gold)", width: 1.6 },
+];
+
+function dailyChart(daily) {
+  const days = daily.map((d) => d[0]), market = daily.map((d) => d[2]);
+  const date = (t, opts) => new Date(t * 1000).toLocaleDateString([], { ...opts, timeZone: "UTC" });
+  return lineChart(days, PRICE_LINES(daily.map((d) => d[1]), market), {
+    H: 140,
+    xLabels: (x, H) => [days[0], days[Math.floor(days.length / 2)], days[days.length - 1]].map((t) =>
+      `<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${date(t, { month: "short", day: "numeric" })}</text>`).join(""),
+    overlay: (x, y) => daily.map((d) => `<circle cx="${x(d[0]).toFixed(1)}" cy="${y(d[2]).toFixed(1)}" r="2" fill="${d[4] ? "var(--gold)" : "var(--panel)"}" stroke="var(--gold)"><title>${date(d[0])}: ${moneyText(d[2])}${d[4] ? "" : " (partial day)"}</title></circle>`).join(""),
+  });
+}
+
+function priceChart(item, s) {
+  if (item.hours.length < 2) return '<div class="meta">Not enough data.</div>';
+  const hours = item.hours;
+  return lineChart(hours, PRICE_LINES(item.min, item.market), {
+    H: 170,
+    extra: s ? [s.fair, s.buy_below] : [],
+    xLabels: (x, H) => {
+      const out = [];
+      for (let t = hours[0] - (hours[0] % 86400) + 86400; t < hours[hours.length - 1]; t += 86400 * 2) {
+        out.push(`<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}</text>`);
+      }
+      return out.join("");
+    },
+    overlay: (x, y, left, right) => {
+      const hline = (v, color, dash) => `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" stroke="${color}" stroke-dasharray="${dash}" />`;
+      return s ? hline(s.fair, "var(--muted)", "4 3") + hline(s.buy_below, "var(--buy)", "2 3") : "";
+    },
+  });
 }
 
 function barChart(pairs, H, color, daily) {
@@ -546,6 +751,7 @@ async function loadSettings() {
   $("sMinConf").value = st.min_confidence;
   $("sPort").value = st.dashboard_port;
   $("sAutoUpdate").checked = st.auto_update;
+  $("sBackfill").checked = st.history_backfill;
   $("sToken").value = st.github_token;
   $("sConfigPath").textContent = st.config_path;
   $("setupNotice").hidden = !st.problem;
@@ -569,6 +775,7 @@ function readSettings() {
     min_confidence: Number($("sMinConf").value),
     dashboard_port: Math.round(Number($("sPort").value)),
     auto_update: $("sAutoUpdate").checked,
+    history_backfill: $("sBackfill").checked,
     github_token: $("sToken").value.trim(),
   };
 }
@@ -646,10 +853,18 @@ async function saveSettings() {
 if (window.pywebview && window.pywebview.api) initApp(window.pywebview.api);
 else window.addEventListener("pywebviewready", () => initApp(window.pywebview.api));
 
-$("house").onchange = () => { state.house = Number($("house").value); localStorage.setItem("aw.house", state.house); state.selected = null; loadAnalysis(); };
-$("search").oninput = (e) => { state.search = e.target.value; renderTable(); };
-loadHouses();
-setInterval(loadAnalysis, 5 * 60 * 1000);
+function refresh() {
+  loadAnalysis();
+  if (state.mode === "hold") loadHold();
+}
+
+$("house").onchange = () => { state.house = Number($("house").value); localStorage.setItem("aw.house", state.house); state.selected = null; refresh(); };
+$("search").oninput = (e) => { state.search = e.target.value; if (state.mode === "hold") { if (state.hold) renderHoldTable(); } else renderTable(); };
+for (const b of $("modes").children) b.onclick = () => setMode(b.dataset.mode);
+$("horizon").onchange = () => { state.horizon = Number($("horizon").value); loadHold(); };
+$("showUnvalidated").onchange = (e) => { state.showUnvalidated = e.target.checked; if (state.hold) renderHoldTable(); };
+loadHouses().then(() => setMode(state.mode));
+setInterval(refresh, 5 * 60 * 1000);
 </script>
 </body>
 </html>

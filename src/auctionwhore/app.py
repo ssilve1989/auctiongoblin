@@ -62,7 +62,8 @@ class UpdateStatus:
 
 
 def name_priority(cache: AnalysisCache, store: Store, config: Config) -> list[int]:
-    """Item IDs to look up names for: actionable signals first, then by liquidity."""
+    """Item IDs to look up names for: actionable signals first, then by liquidity, then
+    items known only from the history backfill (the hold view lists those too)."""
     order = {"BUY": 0, "SELL": 1, "HOLD": 2, "FAIR": 3, "AVOID": 4, "NEW": 5}
     ranked: list[tuple[int, float, int]] = []
     for house_id in config.house_ids:
@@ -70,6 +71,7 @@ def name_priority(cache: AnalysisCache, store: Store, config: Config) -> list[in
         if analysis:
             ranked.extend((order[s.action], -s.sold_per_day, s.item_id) for s in analysis.signals.values())
     ranked.sort()
+    ranked.extend((9, 0.0, i) for i in store.daily_item_ids(config.house_ids))
     seen: set[int] = set()
     return [i for _, _, i in ranked if not (i in seen or seen.add(i))]
 
@@ -184,6 +186,7 @@ class AppController:
             "min_profit_copper": c.min_profit_copper,
             "auto_update": c.auto_update,
             "github_token": c.github_token,
+            "history_backfill": c.history_backfill,
             "config_path": str(self.config_path),
             "problem": setup_problem(c),
         }
@@ -399,6 +402,7 @@ SETTING_KEYS = (
     "min_profit_copper",
     "auto_update",
     "github_token",
+    "history_backfill",
 )
 
 

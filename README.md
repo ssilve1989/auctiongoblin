@@ -68,6 +68,7 @@ Market values need several hours of history before their confidence passes the d
 While `auctionwhore` is running, open <http://127.0.0.1:8765>.
 - **Overview:** pick a house, filter by signal, search, and sort any column.
 - **Item view:** click an item for its 14-day price chart (market, cheapest, normal and buy-below lines), units listed, units sold per day, the price-by-hour pattern in your local time, and plain-language advice.
+- **Flip and Hold:** the Market page has two views. **Flip** is the signal table above, with the capital a buy needs (the cheapest listings under the buy limit, up to two days of sales), the days it takes to sell and the expected profit. **Hold** is for buying and holding for 3 or 7 days; see below.
 - **Serving only:** `auctionwhore dashboard` serves stored data without collecting.
 - **Locked to your PC:** it listens on 127.0.0.1 only, so nothing outside your PC can reach it.
 
@@ -117,10 +118,22 @@ mise run collector -- probe
 
 CI (`.github/workflows/release.yml`) tests every push on Linux. The Windows and macOS executables and the addon zip are built only when you push a `v*` tag (then attached to a GitHub Release) or run the workflow by hand (`gh workflow run build`), because macOS and Windows runners cost extra plan minutes.
 
+## Hold view
+
+The Hold view looks for items likely to rise over the next 3 or 7 days, using daily price history.
+
+- **History backfill:** your collector only sees the hours it runs. So, once a day, the collector fetches about 35 days of daily history per house from [Umbral Market](https://umbralmarket.com/forever) (US and EU only; one request per house). Umbral's numbers match ours for the same hours. Their terms require the "Data by Umbral Market" link the dashboard shows. Turn the backfill off in Settings.
+- **Two strategies, fixed in advance:** **dip** (well under its own 14-day normal and not sliding) and **momentum** (rising for a week, not yet stretched, supply not flooding in). Items under 50s, with fewer than 3 units listed, missing on recent days, or swinging wildly day to day are left out. Their "moves" are single listings, not markets.
+- **Validated as you'd trade it:** every past day, buy the top 20 picks at market value, then sell 3 or 7 days later. Each sale pays the AH cut, a 2% undercut and 1% for relisting. Results are compared with the whole house's move over the same days. The range comes from resampling whole runs of days, because items on the same day move together. A strategy is **validated** only if the low end of its 90% range is above zero, it beat the market, and at least half its picks made money. Otherwise its picks are hidden unless you tick "Show unvalidated strategies".
+- **7-day holds are experimental:** 35 days of history hold only a few independent 7-day periods.
+- **Liquidity:** sales per day come from your own collector once it has watched a full day, otherwise from [auctionhouse.tk.gg](https://auctionhouse.tk.gg/) for the top 20 candidates (one request per item, cached for an hour). Candidates with unknown sales, or selling under 1 a day, are hidden. A position is at most a quarter of what sells over the holding period.
+- **Risk columns:** volatility (day-to-day swings), the item's own worst-10% result over the holding period, and the strategy's worst-10% result.
+
 ## How the numbers work
 
 - **Snapshot market price:** the quantity-weighted mean of the cheapest 15% of units listed. A single troll listing can't move it.
 - **Market value:** a 14-day average of snapshot market prices, weighted toward recent data (3-day half-life).
+- **Sales per day:** inferred sales divided by the hours your collector actually watched (gaps over 3 hours don't count), never by less than a day.
 - **Sales:** inferred by comparing hourly snapshots. A listing that disappears while it still had LONG/VERY_LONG time left counts as sold, and so do partial buys from commodity stacks. The API can't tell a sale from a cancellation, so heavily reposted items overcount.
 - **Confidence:** amount of history × price stability × evidence that the item sells.
 - **Profit:** resale × (1 − cut) − price. The cut is 5% on faction houses and 15% on Blackwater. Deposits are ignored because Forever's deposit rules are still unconfirmed.

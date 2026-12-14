@@ -90,9 +90,35 @@ MIGRATIONS = [
     """
     ALTER TABLE item_names ADD COLUMN checked_at INTEGER;
     """,
+    # v3: one row per item per UTC day, from our own snapshots or a history backfill
+    # (Umbral Market). `complete` marks a day observed across (nearly) all its hours.
+    """
+    CREATE TABLE daily_history (
+        house_id INTEGER NOT NULL,
+        item_id INTEGER NOT NULL,
+        day INTEGER NOT NULL,
+        min_price INTEGER NOT NULL,
+        market_price INTEGER NOT NULL,
+        median_price INTEGER NOT NULL,
+        quantity REAL NOT NULL,
+        source TEXT NOT NULL,
+        complete INTEGER NOT NULL,
+        PRIMARY KEY (house_id, item_id, day)
+    );
+    CREATE TABLE backfills (
+        house_id INTEGER PRIMARY KEY,
+        attempted_at INTEGER NOT NULL,
+        next_at INTEGER NOT NULL
+    );
+    CREATE TABLE daily_versions (
+        house_id INTEGER PRIMARY KEY,
+        version INTEGER NOT NULL
+    );
+    """,
 ]
 
 DAY_S = 86400
+COMPLETE_DAY_HOURS = 20  # own snapshots in at least this many hours make a full day
 NAME_RETRY_S = 7 * DAY_S  # retry items Blizzard had no name for after this long
 WINDOW_DAYS = 14
 HALF_LIFE_DAYS = 3
@@ -104,6 +130,33 @@ class IngestResult:
     listings: int
     items: int
     sales_inferred: int
+
+
+@dataclass(frozen=True)
+class DailyRow:
+    item_id: int
+    day: int  # 00:00 UTC, epoch seconds
+    min_price: int
+    market_price: int
+    median_price: int
+    quantity: float
+    complete: bool
+
+
+@dataclass(frozen=True)
+class ObservedDays:
+    items: float
+    commodities: float
+    commodity_ids: frozenset[int]
+
+    def for_item(self, item_id: int) -> float:
+        """Watched days for the item's kind, never less than one: a few hours of data
+        shouldn't extrapolate wildly."""
+        return max(1.0, self.commodities if item_id in self.commodity_ids else self.items)
+
+    @property
+    def least(self) -> float:
+        return min(self.items, self.commodities)
 
 
 @dataclass(frozen=True)
@@ -348,19 +401,14 @@ class Store:
                 (house_id, window_start),
             ).fetchall()
         )
-        first_ts_row = self.conn.execute(
-            "SELECT MIN(ts) FROM snapshots WHERE house_id = ? AND ts >= ?",
-            (house_id, window_start),
-        ).fetchone()
-        first_ts = first_ts_row[0] if first_ts_row and first_ts_row[0] is not None else now
-        # Never divide by less than a day: a few hours of data shouldn't extrapolate wildly.
-        observed_days = max(1.0, (now - first_ts) / DAY_S)
+        # Sales are only inferred across short gaps, so divide by the time actually covered.
+        observed = self.observed_days(house_id, window_start)
 
         values: dict[int, ItemValue] = {}
         for item_id, count, weighted, mean, mean_sq in rows:
             variance = max(0.0, mean_sq - mean * mean)
             cv = math.sqrt(variance) / mean if mean > 0 else 0.0
-            sold_per_day = sold.get(item_id, 0) / observed_days
+            sold_per_day = sold.get(item_id, 0) / observed.for_item(item_id)
             min_price, quantity = latest.get(item_id, (int(weighted), 0))
             values[item_id] = ItemValue(
                 item_id=item_id,
@@ -513,6 +561,192 @@ class Store:
                 "INSERT OR REPLACE INTO item_names (item_id, name, checked_at) VALUES (?, ?, ?)",
                 (item_id, name, checked_at),
             )
+
+    def save_daily(self, house_id: int, rows: Iterable[DailyRow], source: str) -> int:
+        """Store daily rows; returns how many changed. A row replaces an existing one only
+        if it differs and is at least as good: complete beats partial, and at equal
+        completeness Umbral's full-hour averages beat our own snapshots, which only cover
+        the hours this PC was collecting. Changes to complete days bump the house's
+        daily version (analyses use complete days only, so today's running row doesn't)."""
+
+        def rank(table: str) -> str:
+            return f"({table}.complete * 2 + ({table}.source = 'umbral'))"
+
+        upsert = (
+            "INSERT INTO daily_history (house_id, item_id, day, min_price, market_price, "
+            "median_price, quantity, source, complete) VALUES (?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(house_id, item_id, day) DO UPDATE SET "
+            "min_price = excluded.min_price, market_price = excluded.market_price, "
+            "median_price = excluded.median_price, quantity = excluded.quantity, "
+            "source = excluded.source, complete = excluded.complete "
+            f"WHERE {rank('excluded')} >= {rank('daily_history')} AND "
+            "(daily_history.min_price, daily_history.market_price, daily_history.median_price, "
+            "daily_history.quantity, daily_history.source, daily_history.complete) IS NOT "
+            "(excluded.min_price, excluded.market_price, excluded.median_price, "
+            "excluded.quantity, excluded.source, excluded.complete)"
+        )
+        by_completeness: dict[bool, list[tuple[object, ...]]] = {True: [], False: []}
+        for r in rows:
+            by_completeness[r.complete].append(
+                (
+                    house_id,
+                    r.item_id,
+                    r.day,
+                    r.min_price,
+                    r.market_price,
+                    r.median_price,
+                    r.quantity,
+                    source,
+                    int(r.complete),
+                )
+            )
+        with self.transaction() as conn:
+            complete = conn.executemany(upsert, by_completeness[True]).rowcount
+            partial = conn.executemany(upsert, by_completeness[False]).rowcount
+            if complete > 0:
+                conn.execute(
+                    "INSERT INTO daily_versions (house_id, version) VALUES (?, 1) "
+                    "ON CONFLICT(house_id) DO UPDATE SET version = version + 1",
+                    (house_id,),
+                )
+        return complete + partial
+
+    def rollup_own_days(self, house_id: int, since: int = 0) -> int:
+        """Summarise our own snapshots from `since` into daily rows."""
+        start = since - since % DAY_S
+        hours = dict(
+            self.conn.execute(
+                "SELECT ts - ts % ?, COUNT(DISTINCT ts / 3600) FROM snapshots "
+                "WHERE house_id = ? AND ts >= ? GROUP BY 1",
+                (DAY_S, house_id, start),
+            ).fetchall()
+        )
+        rows = [
+            DailyRow(
+                item_id,
+                day,
+                int(min_price),
+                int(round(market)),
+                int(round(median)),
+                float(quantity),
+                hours.get(day, 0) >= COMPLETE_DAY_HOURS,
+            )
+            for item_id, day, min_price, market, median, quantity in self.conn.execute(
+                # Through the snapshots' (house, kind, ts) index: item_snapshots has none on ts.
+                "SELECT item_id, ts - ts % ? AS day, MIN(min_price), AVG(market_price), "
+                "AVG(median_price), AVG(quantity) FROM item_snapshots WHERE snapshot_id IN "
+                "(SELECT id FROM snapshots WHERE house_id = ? AND ts >= ?) GROUP BY item_id, day",
+                (DAY_S, house_id, start),
+            )
+        ]
+        return self.save_daily(house_id, rows, "own")
+
+    def daily_history(
+        self, house_id: int, since: int
+    ) -> Iterator[tuple[int, int, int, int, int, float, int]]:
+        """(item_id, day, min, market, median, quantity, complete) ordered by item then day."""
+        return iter(
+            self.conn.execute(
+                "SELECT item_id, day, min_price, market_price, median_price, quantity, complete "
+                "FROM daily_history WHERE house_id = ? AND day >= ? ORDER BY item_id, day",
+                (house_id, since),
+            )
+        )
+
+    def single_item_daily(
+        self, house_id: int, item_id: int, since: int
+    ) -> list[tuple[int, int, int, float, int]]:
+        """(day, min, market, quantity, complete) for one item."""
+        return self.conn.execute(
+            "SELECT day, min_price, market_price, quantity, complete FROM daily_history "
+            "WHERE house_id = ? AND item_id = ? AND day >= ? ORDER BY day",
+            (house_id, item_id, since),
+        ).fetchall()
+
+    def daily_version(self, house_id: int) -> int:
+        """Bumped whenever a complete day of the house's daily history changes; 0 before
+        there are any. For caching analyses built on it."""
+        row = self.conn.execute(
+            "SELECT version FROM daily_versions WHERE house_id = ?", (house_id,)
+        ).fetchone()
+        return row[0] if row else 0
+
+    def latest_own_day(self, house_id: int) -> int | None:
+        """The latest day summarised from our own snapshots."""
+        row = self.conn.execute(
+            "SELECT MAX(day) FROM daily_history WHERE house_id = ? AND source = 'own'", (house_id,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def daily_item_ids(self, house_ids: Iterable[int]) -> list[int]:
+        """Items with daily history in any of these houses."""
+        ids = list(house_ids)
+        placeholders = ",".join("?" * len(ids)) or "NULL"
+        return [
+            row[0]
+            for row in self.conn.execute(
+                f"SELECT DISTINCT item_id FROM daily_history WHERE house_id IN ({placeholders})", ids
+            )
+        ]
+
+    def backfill_due(self, house_id: int, now: int) -> bool:
+        row = self.conn.execute("SELECT next_at FROM backfills WHERE house_id = ?", (house_id,)).fetchone()
+        return row is None or now >= row[0]
+
+    def record_backfill(self, house_id: int, attempted_at: int, next_at: int) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO backfills (house_id, attempted_at, next_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(house_id) DO UPDATE SET "
+                "attempted_at = excluded.attempted_at, next_at = excluded.next_at",
+                (house_id, attempted_at, next_at),
+            )
+
+    def covered_seconds(self, house_id: int, since: int, kind: Kind = "items") -> int:
+        """Time since `since` during which sales of `kind` could be inferred: the gaps
+        between consecutive snapshots of that kind close enough to compare. A PC that
+        collects only in the evenings gets evenings, not the whole wall-clock span."""
+        times = [
+            row[0]
+            for row in self.conn.execute(
+                "SELECT ts FROM snapshots WHERE house_id = ? AND kind = ? AND ts >= ? ORDER BY ts",
+                (house_id, kind, since),
+            )
+        ]
+        return sum(b - a for a, b in zip(times, times[1:], strict=False) if b - a <= MAX_SALE_GAP_S)
+
+    def observed_days(self, house_id: int, since: int) -> ObservedDays:
+        """Days of watched time per auction kind, for turning sales into sales per day."""
+        commodities = {
+            row[0]
+            for row in self.conn.execute(
+                "SELECT DISTINCT s.item_id FROM item_snapshots s JOIN snapshots p ON p.id = s.snapshot_id "
+                "WHERE s.house_id = ? AND s.ts >= ? AND p.kind = 'commodities'",
+                (house_id, since),
+            )
+        }
+        return ObservedDays(
+            self.covered_seconds(house_id, since, "items") / DAY_S,
+            self.covered_seconds(house_id, since, "commodities") / DAY_S,
+            frozenset(commodities),
+        )
+
+    def order_books(self, house_id: int, max_prices: dict[int, int]) -> dict[int, list[tuple[int, int]]]:
+        """Per item, (unit price, units) of live listings at or under its max price,
+        cheapest first. One pass over the house's listings for all the items."""
+        books: dict[int, list[tuple[int, int]]] = {item_id: [] for item_id in max_prices}
+        ids = list(max_prices)
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for item_id, price, quantity in self.conn.execute(
+                "SELECT item_id, unit_price, quantity FROM live_listings WHERE house_id = ? "
+                f"AND unit_price IS NOT NULL AND item_id IN ({placeholders}) ORDER BY unit_price",
+                [house_id, *chunk],
+            ):
+                if price <= max_prices[item_id]:
+                    books[item_id].append((price, quantity))
+        return books
 
     def stats(self) -> list[tuple[int, str, int, int, int]]:
         """(house_id, kind, snapshots, first_ts, last_ts) per tracked house/kind."""

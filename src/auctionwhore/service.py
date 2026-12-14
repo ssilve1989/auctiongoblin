@@ -11,8 +11,9 @@ from datetime import datetime
 from typing import Literal
 
 from .bnet import BnetClient, BnetError
-from .collector import collect_once, export, fill_names
+from .collector import backfill_history, collect_once, export, fill_names, rollup_days
 from .config import Config
+from .history_sources import make_http
 from .market import AnalysisCache
 from .store import Store
 
@@ -123,9 +124,11 @@ class CollectorService:
         log = self._log
         client: BnetClient | None = None
         store: Store | None = None
+        history_http = make_http()
         try:
             client = self._make_client(config)
             store = Store(config.db_path)
+            rollup_days(config, store)
             log(f"collecting houses {', '.join(map(str, config.house_ids))} every {config.poll_minutes} min")
             # Export what we already have right away: installing or updating the addon
             # replaces Data.lua with the empty placeholder, and new data can be an hour off.
@@ -140,6 +143,9 @@ class CollectorService:
                     if collect_once(config, client, store, log):
                         export(config, store, log, cache)
                         self._set(last_data_at=int(time.time()))
+                        rollup_days(config, store)
+                    if not self._stop.is_set():
+                        backfill_history(config, store, history_http, log)
                     if not self._stop.is_set():
                         fill_names(
                             client, store, self._name_priority(cache, store), log, stop=self._stop.is_set
@@ -160,5 +166,6 @@ class CollectorService:
                 store.close()
             if client is not None:
                 client.close()
+            history_http.close()
             self._set(state="stopped", next_run_at=None)
             log("collector stopped")
