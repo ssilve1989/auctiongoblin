@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Protocol
@@ -144,34 +145,66 @@ def fill_names(
     store: Store,
     item_ids: list[int],
     log: Log,
-    limit: int = 1000,
+    limit: int = 4000,
     budget_s: float = 300.0,
     stop: Callable[[], bool] = lambda: False,
+    workers: int = 8,
 ) -> int:
     """Look up names for items that have none yet, a batch per collection cycle.
 
-    Each lookup can take three requests (Forever, Classic, retail namespaces). 1000 items
-    per 20-minute cycle is at most ~9000 requests an hour, a quarter of Blizzard's hourly
-    allowance. One item that keeps erroring is skipped rather than blocking the rest.
+    Lookups run `workers` at a time, so a fresh database's few thousand items are named
+    within a cycle or two instead of hours. Each lookup can take three requests (Forever,
+    Classic, retail namespaces): 4000 items per 20-minute cycle is at most 36,000 requests
+    an hour, Blizzard's hourly allowance, and in practice well under half that since most
+    names are found in the first namespace. One item that keeps erroring is skipped rather
+    than blocking the rest; several errors in a row pause lookups until the next cycle.
+    Results are written on the calling thread, which owns the Store.
     """
     missing = store.missing_names(item_ids)
     deadline = time.monotonic() + budget_s
     looked_up = unnamed = failures = 0
-    for item_id in missing[:limit]:
+    pending = iter(missing[:limit])
+    in_flight: dict[Future[str | None], int] = {}
+    pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="names")
+
+    def submit_next() -> bool:
         if stop() or time.monotonic() > deadline:
-            break
-        try:
-            name = client.item_name(item_id)
-        except BnetError as exc:
-            failures += 1
-            if failures >= 3:
-                log(f"name lookup paused until next cycle: {exc}")
+            return False
+        item_id = next(pending, None)
+        if item_id is None:
+            return False
+        in_flight[pool.submit(client.item_name, item_id)] = item_id
+        return True
+
+    try:
+        for _ in range(max(1, workers)):
+            if not submit_next():
                 break
-            continue
-        failures = 0
-        store.cache_name(item_id, name)
-        looked_up += 1
-        unnamed += name is None
+        while in_flight:
+            done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+            paused = False
+            for future in done:
+                item_id = in_flight.pop(future)
+                try:
+                    name = future.result()
+                except BnetError as exc:
+                    failures += 1
+                    if failures >= 3:
+                        log(f"name lookup paused until next cycle: {exc}")
+                        paused = True
+                        break
+                    continue
+                failures = 0
+                store.cache_name(item_id, name)
+                looked_up += 1
+                unnamed += name is None
+            if paused:
+                break
+            for _ in done:
+                submit_next()
+    finally:
+        # Lookups already running finish in the background; their results are dropped.
+        pool.shutdown(wait=False, cancel_futures=True)
     if looked_up:
         left = len(missing) - looked_up
         note = f", {unnamed} unknown to Blizzard (retried weekly)" if unnamed else ""

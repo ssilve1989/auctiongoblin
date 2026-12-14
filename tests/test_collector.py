@@ -1,3 +1,4 @@
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -144,10 +145,31 @@ def test_repeated_errors_pause_lookups_until_the_next_cycle(tmp_path: Path):
     store = Store(tmp_path / "db.sqlite")
     client = NameClient({4: "Silk Cloth"}, broken=frozenset({1, 2, 3}))
 
-    fill_names(client, store, [1, 2, 3, 4], lambda _msg: None)
+    fill_names(client, store, [1, 2, 3, 4], lambda _msg: None, workers=1)
 
     assert client.asked == [1, 2, 3]
     assert store.missing_names([1, 2, 3, 4]) == [1, 2, 3, 4]
+
+
+class SlowNameClient:
+    """Each lookup waits until four are running at once, so it only finishes in parallel."""
+
+    def __init__(self) -> None:
+        self.barrier = threading.Barrier(4, timeout=5)
+
+    def item_name(self, item_id: int) -> str | None:
+        self.barrier.wait()
+        return f"Item {item_id}"
+
+
+def test_names_are_looked_up_in_parallel(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    ids = list(range(1, 9))
+
+    looked_up = fill_names(SlowNameClient(), store, ids, lambda _msg: None, workers=4)
+
+    assert looked_up == 8
+    assert store.names(ids) == {i: f"Item {i}" for i in ids}
 
 
 def test_items_blizzard_has_no_name_for_are_retried_after_a_week(tmp_path: Path):
