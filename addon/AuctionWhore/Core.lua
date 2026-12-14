@@ -1,11 +1,16 @@
--- AuctionWhore core: settings, price lookups, slash commands.
+-- AuctionWhore core: settings, price lookups, deal maths, slash commands.
 local addonName, ns = ...
 
+local SETTINGS_VERSION = 2
+
 ns.defaults = {
+  settingsVersion = SETTINGS_VERSION,
   house = nil,          -- auction house ID to read prices for (nil = first in Data.lua)
   minConfidence = 0.4,  -- ignore market values we are less sure of than this
-  margin = 0.15,        -- buy only at least this far under market value (after the AH cut)
-  minProfit = 100,      -- copper of profit per unit before something counts as a deal
+  margin = 0.15,        -- buy only at least this far under resale value (after the AH cut)
+  minProfit = 10000,    -- copper of profit per purchase (one auction, or one commodity buy)
+  vendorFlips = true,   -- also flag listings below what a vendor pays
+  position = nil,       -- sniper window position once dragged
 }
 
 local function copyDefaults(target, defaults)
@@ -16,14 +21,18 @@ local function copyDefaults(target, defaults)
   end
 end
 
+local function migrate(db)
+  if (db.settingsVersion or 1) < 2 then
+    -- v1 stored minProfit as copper per unit (default 1s); it is now per purchase.
+    db.minProfit = ns.defaults.minProfit
+  end
+  db.settingsVersion = SETTINGS_VERSION
+end
+
 local function msg(text)
   print("|cff33ff99AuctionWhore|r: " .. text)
 end
 ns.msg = msg
-
-function ns.Data()
-  return AuctionWhoreData
-end
 
 -- The house table currently selected, or nil if no collector data is loaded.
 function ns.House()
@@ -44,10 +53,16 @@ function ns.House()
   return first, firstID
 end
 
--- Returns a table describing the item's market, or nil if the collector has never seen it.
-function ns.GetValue(itemID)
+-- Raw collector row { market, minBuyout, quantity, soldPerDay, confidence } or nil.
+-- Returned as-is (no copy) because the sniper calls this for thousands of items.
+function ns.Row(itemID)
   local house = ns.House()
-  local row = house and house.items and house.items[itemID]
+  local items = house and house.items
+  return items and items[itemID]
+end
+
+function ns.GetValue(itemID)
+  local row = ns.Row(itemID)
   if not row then
     return nil
   end
@@ -65,7 +80,12 @@ function ns.Cut()
   return (house and house.cut) or 0.05
 end
 
-function ns.VendorPrice(itemID)
+-- Vendor sell price. With cachedOnly, returns nil instead of making the client fetch
+-- item data from the server: doing that for thousands of scan results lags the game.
+function ns.VendorPrice(itemID, cachedOnly)
+  if cachedOnly and C_Item and C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(itemID) then
+    return nil
+  end
   local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
   if not getInfo then
     return nil
@@ -77,37 +97,33 @@ function ns.VendorPrice(itemID)
   return nil
 end
 
--- Highest price per unit worth paying, and why. nil if the item is not worth buying.
-function ns.MaxBuyPrice(itemID)
-  local best, reason
-  local value = ns.GetValue(itemID)
-  if value and value.confidence >= ns.db.minConfidence then
-    local resale = math.floor(value.market * (1 - ns.Cut()) * (1 - ns.db.margin))
-    if value.market * (1 - ns.Cut()) - resale >= ns.db.minProfit then
-      best, reason = resale, "market"
+-- What one unit is worth to us: resale after the AH cut, or vendor price if higher.
+-- Returns resale, maxBuy (highest unit price worth paying), reason; nil if unknown.
+function ns.Evaluate(itemID, cachedOnly)
+  local resale, maxBuy, reason
+  local row = ns.Row(itemID)
+  if row and row[5] >= ns.db.minConfidence then
+    resale = math.floor(row[1] * (1 - ns.Cut()))
+    maxBuy, reason = math.floor(resale * (1 - ns.db.margin)), "market"
+  end
+  if ns.db.vendorFlips then
+    local vendor = ns.VendorPrice(itemID, cachedOnly)
+    if vendor and (not resale or vendor > resale) then
+      resale = vendor
+      if not maxBuy or vendor - 1 > maxBuy then
+        maxBuy, reason = vendor - 1, "vendor"
+      end
     end
   end
-  local vendor = ns.VendorPrice(itemID)
-  if vendor and (not best or vendor - 1 > best) then
-    best, reason = vendor - 1, "vendor"
-  end
-  return best, reason
-end
-
--- Profit per unit if bought at price and resold (or vendored).
-function ns.ProfitPerUnit(itemID, price)
-  local value = ns.GetValue(itemID)
-  local resale = 0
-  if value and value.confidence >= ns.db.minConfidence then
-    resale = math.floor(value.market * (1 - ns.Cut()))
-  end
-  local vendor = ns.VendorPrice(itemID) or 0
-  return math.max(resale, vendor) - price
+  return resale, maxBuy, reason
 end
 
 function ns.Money(copper)
   if not copper then
     return "-"
+  end
+  if copper < 0 then
+    return "-" .. ns.Money(-copper)
   end
   if GetMoneyString then
     return GetMoneyString(copper, true)
@@ -115,6 +131,50 @@ function ns.Money(copper)
   local gold = math.floor(copper / 10000)
   local silver = math.floor((copper % 10000) / 100)
   return string.format("%dg %02ds %02dc", gold, silver, copper % 100)
+end
+
+-- Short text form for edit boxes: 10000 -> "1g", 15050 -> "1g50s50c".
+function ns.MoneyText(copper)
+  local gold = math.floor(copper / 10000)
+  local silver = math.floor((copper % 10000) / 100)
+  local c = copper % 100
+  local text = ""
+  if gold > 0 then
+    text = text .. gold .. "g"
+  end
+  if silver > 0 then
+    text = text .. silver .. "s"
+  end
+  if c > 0 or text == "" then
+    text = text .. c .. "c"
+  end
+  return text
+end
+
+-- "1g", "1g50s", "75s", "20c", "1.5" (gold) -> copper; nil if unreadable.
+function ns.ParseMoney(text)
+  text = string.lower((string.gsub(text or "", "%s+", "")))
+  if text == "" then
+    return nil
+  end
+  local plain = tonumber(text)
+  if plain then
+    return math.floor(plain * 10000 + 0.5)
+  end
+  local total, matched = 0, false
+  for amount, unit in string.gmatch(text, "([%d%.]+)([gsc])") do
+    local value = tonumber(amount)
+    if not value then
+      return nil
+    end
+    total = total + value * ((unit == "g" and 10000) or (unit == "s" and 100) or 1)
+    matched = true
+  end
+  local leftover = string.gsub(text, "[%d%.]+[gsc]", "")
+  if not matched or leftover ~= "" then
+    return nil
+  end
+  return math.floor(total + 0.5)
 end
 
 function ns.DataAgeHours()
@@ -125,22 +185,29 @@ function ns.DataAgeHours()
   return (GetServerTime() - data.generated) / 3600
 end
 
+-- Called whenever a setting changes so open windows can re-filter.
+function ns.SettingsChanged()
+  if ns.OnSettingsChanged then
+    ns.OnSettingsChanged()
+  end
+end
+
 local function status()
   local house, houseID = ns.House()
   if not house then
     msg("no price data loaded. Run the auctionwhore collector, then /reload.")
-    return
+  else
+    local count = 0
+    for _ in pairs(house.items or {}) do
+      count = count + 1
+    end
+    local age = ns.DataAgeHours()
+    msg(string.format("house %d (%s): %d items, data %s old.", houseID, house.name or "?", count,
+      age and string.format("%.1fh", age) or "?"))
   end
-  local count = 0
-  for _ in pairs(house.items or {}) do
-    count = count + 1
-  end
-  local age = ns.DataAgeHours()
-  msg(string.format("house %d (%s): %d items, %d collector deals, data %s old.",
-    houseID, house.name or "?", count, #(house.deals or {}),
-    age and string.format("%.1fh", age) or "?"))
-  msg(string.format("min confidence %.2f, margin %d%%, min profit %s, cut %d%%",
-    ns.db.minConfidence, ns.db.margin * 100, ns.Money(ns.db.minProfit), ns.Cut() * 100))
+  msg(string.format("min profit %s per purchase, margin %d%%, min confidence %d%%, vendor flips %s, cut %d%%",
+    ns.Money(ns.db.minProfit), ns.db.margin * 100, ns.db.minConfidence * 100,
+    ns.db.vendorFlips and "on" or "off", ns.Cut() * 100))
 end
 
 local function listHouses()
@@ -154,46 +221,54 @@ local function listHouses()
   end
 end
 
+local function usage()
+  msg("/aw status | house [id] | minprofit <1g50s> | margin <percent> | conf <percent> | vendor on/off | sniper")
+end
+
 SLASH_AUCTIONWHORE1 = "/aw"
 SLASH_AUCTIONWHORE2 = "/auctionwhore"
 SlashCmdList.AUCTIONWHORE = function(input)
   local command, arg = string.match(input or "", "^%s*(%S*)%s*(.-)%s*$")
   command = string.lower(command or "")
+  local number = tonumber(arg)
   if command == "house" then
-    local id = tonumber(arg)
-    if not id then
+    if not number then
       listHouses()
       return
     end
-    ns.db.house = id
-    status()
-  elseif command == "conf" and tonumber(arg) then
-    ns.db.minConfidence = tonumber(arg)
-    status()
-  elseif command == "margin" and tonumber(arg) then
-    ns.db.margin = tonumber(arg) / 100
-    status()
-  elseif command == "minprofit" and tonumber(arg) then
-    ns.db.minProfit = math.floor(tonumber(arg))
-    status()
+    ns.db.house = number
+  elseif command == "minprofit" and ns.ParseMoney(arg) then
+    ns.db.minProfit = ns.ParseMoney(arg)
+  elseif command == "margin" and number then
+    ns.db.margin = math.max(0, math.min(number, 90)) / 100
+  elseif command == "conf" and number then
+    -- accept 40 or 0.4
+    ns.db.minConfidence = math.max(0, math.min(number > 1 and number / 100 or number, 1))
+  elseif command == "vendor" and (arg == "on" or arg == "off") then
+    ns.db.vendorFlips = arg == "on"
   elseif command == "sniper" then
     if ns.ToggleSniper then
       ns.ToggleSniper()
     end
-  elseif command == "" or command == "status" then
-    status()
-  else
-    msg("/aw status | house [id] | conf <0-1> | margin <percent> | minprofit <copper> | sniper")
+    return
+  elseif command ~= "" and command ~= "status" then
+    usage()
+    return
   end
+  if command ~= "" and command ~= "status" then
+    ns.SettingsChanged()
+  end
+  status()
 end
 
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
-loader:SetScript("OnEvent", function(self, event, name)
+loader:SetScript("OnEvent", function(self, _, name)
   if name ~= addonName then
     return
   end
   AuctionWhoreDB = AuctionWhoreDB or {}
+  migrate(AuctionWhoreDB)
   copyDefaults(AuctionWhoreDB, ns.defaults)
   ns.db = AuctionWhoreDB
   self:UnregisterEvent("ADDON_LOADED")

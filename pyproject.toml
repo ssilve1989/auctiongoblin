@@ -17,6 +17,7 @@ dev = [
   "ruff>=0.8",
   "pyinstaller>=6.11",
   "luaparser>=3.3",
+  "lupa>=2.8",
 ]
 
 [build-system]

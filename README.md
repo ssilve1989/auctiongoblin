@@ -20,8 +20,12 @@ Market values need several hours of history before their confidence passes the d
 ## In game
 
 - Item tooltips show market value with confidence, minimum buyout, quantity listed and sales per day.
-- The sniper opens with the auction house (`/aw sniper` toggles it). Click **Scan** to read the cheapest price of every item, then click a row to see its listings. **Buy** takes one click per auction; commodities need Buy, then Confirm.
-- `/aw house <id>` picks which house's prices to use. Other settings: `/aw conf 0.5`, `/aw margin 15`, `/aw minprofit 100`.
+- The sniper opens with the auction house (`/aw sniper` toggles it). Drag it to move it; the position is remembered.
+  - Settings row: **Min profit** per purchase (default `1g`; accepts `1g`, `1g50s`, `75s`, `2.5`), **Margin %** under resale, **Min confidence %**, and **Vendor flips**.
+  - **Scan** reads the cheapest price of every item. Results stream in without stalling the game, and the button changes to **Stop** while scanning.
+  - Columns: price, resale (market minus the AH cut, or vendor price marked `v`), profit each, and *up to* (if every listed unit were at that price). Click a header to sort, hover a row for the item tooltip, scroll with the mouse wheel.
+  - Click a row to load its listings. The panel below shows the item's market data and the most you should pay. **Buy** is enabled only when the real purchase clears your minimum profit; commodities need Buy, then Confirm.
+- Slash commands: `/aw` (status), `/aw house <id>`, `/aw minprofit 1g`, `/aw margin 15`, `/aw conf 40`, `/aw vendor on|off`.
 
 ## Collector commands
 

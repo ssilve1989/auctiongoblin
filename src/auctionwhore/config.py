@@ -36,7 +36,7 @@ class Config:
     data_dir: Path = field(default_factory=lambda: Path(user_data_dir(APP_NAME, appauthor=False)))
     cut_overrides: dict[int, float] = field(default_factory=dict)
     min_confidence: float = 0.4
-    min_profit_copper: int = 5000  # 50 silver
+    min_profit_copper: int = 10000  # 1 gold per purchase
 
     @property
     def db_path(self) -> Path:
@@ -85,9 +85,10 @@ poll_minutes = 20
 # macOS example:   '/Applications/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore'
 addon_dir = "{addon_dir}"
 
-# Deals must have at least this confidence (0-1) and profit (copper) to be listed.
+# Deals must have at least this confidence (0-1) and total profit per purchase
+# (copper; 10000 = 1g) to be listed. The addon has its own setting for the sniper.
 min_confidence = 0.4
-min_profit_copper = 5000
+min_profit_copper = 10000
 
 # Override the auction house cut for a house, e.g. {{ "111" = 0.05 }}
 [cuts]
