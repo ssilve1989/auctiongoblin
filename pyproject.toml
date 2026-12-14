@@ -1,6 +1,6 @@
 [project]
 name = "auctionwhore"
-version = "0.4.1"
+version = "0.4.2"
 description = "Auction house price collector and deal finder for WoW: Forever"
 requires-python = ">=3.13"
 dependencies = [
