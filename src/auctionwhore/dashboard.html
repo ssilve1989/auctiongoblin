@@ -226,7 +226,7 @@ const ACTION_HELP = {
   HOLD: "Price is depressed. Don't sell into it; wait for recovery.",
   AVOID: "Falling hard or barely selling.",
   FAIR: "Near its normal price.",
-  NEW: "Not enough history yet (needs 48 hours).",
+  NEW: "Not enough history yet: 48 hours of ours, or a week of daily history plus a day of sales.",
 };
 const COLUMNS = [
   { key: "name", label: "Item", cls: "l", fmt: (s) => esc(s.name || "Item " + s.item_id) },
@@ -537,7 +537,7 @@ function advice(s) {
     case "SELL": return `<b>Sell</b> what you hold. List at about ${money(s.sell_at)}; that's ${(s.vsFair).toFixed(0)}% above its normal ${money(s.fair)}.${hours}`;
     case "HOLD": return `<b>Hold.</b> Price is ${Math.abs(s.vsFair).toFixed(0)}% under normal. If you must list, don't go under ${money(s.fair)}.${hours}`;
     case "AVOID": return `<b>Avoid.</b> ${esc(s.reason)}.`;
-    case "NEW": return `Collecting history: ${s.history_hours} of 48 hours.`;
+    case "NEW": return `Not judged yet: ${esc(s.reason)}.`;
     default: return `Fairly priced. Normal is ${money(s.fair)}; list at ${money(s.sell_at)} if selling.${hours}`;
   }
 }
@@ -552,7 +552,7 @@ function renderDetail(item) {
     <div class="advice">${advice(s)}</div>
     ${s ? `<div class="kv">
       <div><span>Cheapest</span><span>${money(s.min_price)}</span></div>
-      <div><span>Normal (7d)</span><span>${money(s.fair)}</span></div>
+      <div><span>${s.basis === "daily" ? "Normal (7 days, daily history)" : "Normal (7d)"}</span><span>${money(s.fair)}</span></div>
       <div><span>Buy below</span><span>${money(s.buy_below)}</span></div>
       <div><span>Sell at</span><span>${money(s.sell_at)}</span></div>
       <div><span>Deviation</span><span>${s.z.toFixed(1)}σ</span></div>

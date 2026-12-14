@@ -13,6 +13,7 @@ from .analytics import (
     RANK_WINDOW_S,
     Backtest,
     BacktestResult,
+    DailyPrices,
     Rules,
     Series,
     Signal,
@@ -45,6 +46,7 @@ class HouseAnalysis:
     signals: dict[int, Signal]
     backtest: BacktestResult
     observed: ObservedDays  # watched time behind the sales figures
+    daily_version: int = 0  # of the daily history the signals used
 
     @property
     def sales_trusted(self) -> bool:
@@ -60,13 +62,30 @@ def rules_for(config: Config, house_id: int) -> Rules:
     return Rules(cut=config.ah_cut(house_id), min_profit=config.min_profit_copper)
 
 
+def daily_prices(store: Store, house_id: int, since: int) -> dict[int, DailyPrices]:
+    """Complete days of market price per item since `since`."""
+    out: dict[int, DailyPrices] = {}
+    for item_id, day, _min, market, _median, _quantity, complete in store.daily_history(house_id, since):
+        if complete and market > 0:
+            d = out.setdefault(item_id, DailyPrices())
+            d.days.append(day)
+            d.market.append(market)
+    return out
+
+
 def analyse_house(
-    store: Store, house_id: int, rules: Rules, snapshot_id: int | None = None
+    store: Store,
+    house_id: int,
+    rules: Rules,
+    snapshot_id: int | None = None,
+    daily_version: int | None = None,
 ) -> HouseAnalysis | None:
-    # Read the snapshot id before the data: if a snapshot lands mid-analysis, this result is
-    # labelled with the older id and the cache recomputes next time instead of keeping it.
+    # Read the versions before the data: if a snapshot or backfill lands mid-analysis, this
+    # result is labelled with the older one and the cache recomputes next time.
     if snapshot_id is None:
         snapshot_id = store.latest_snapshot_id(house_id)
+    if daily_version is None:
+        daily_version = store.daily_version(house_id)
     span = store.data_span(house_id)
     if span is None:
         return None
@@ -76,6 +95,8 @@ def analyse_house(
     # Sales are only inferred between close snapshots of the same kind: divide by the
     # time that covers.
     observed = store.observed_days(house_id, sales_since)
+    # Items whose own history is still short borrow normal price and trend from daily rows.
+    daily = daily_prices(store, house_id, last_ts - RANK_WINDOW_S)
 
     signals: dict[int, Signal] = {}
     backtest = Backtest(rules)
@@ -85,7 +106,14 @@ def analyse_house(
             continue
         spd = sold.get(item_id, 0) / observed.for_item(item_id)
         recent = since(series.hours, series.hours[-1] - RANK_WINDOW_S)
-        signals[item_id] = analyse(item_id, _tail(series, recent), spd, rules)
+        signals[item_id] = analyse(
+            item_id,
+            _tail(series, recent),
+            spd,
+            rules,
+            daily=daily.get(item_id),
+            sales_known=observed.watched(item_id) >= 1.0,
+        )
         if spd >= rules.min_sold_per_day:
             backtest.add(series, spd)
 
@@ -98,6 +126,7 @@ def analyse_house(
         signals=signals,
         backtest=backtest.result(),
         observed=observed,
+        daily_version=daily_version,
     )
 
 
@@ -218,7 +247,8 @@ def _tail(s: Series, start: int) -> Series:
 
 
 class AnalysisCache:
-    """Thread-safe per-house cache, recomputed only when a newer snapshot exists."""
+    """Thread-safe per-house cache, recomputed only when a newer snapshot or daily
+    history exists."""
 
     def __init__(self, config: Config) -> None:
         self._config = config
@@ -227,11 +257,14 @@ class AnalysisCache:
 
     def get(self, store: Store, house_id: int) -> HouseAnalysis | None:
         latest = store.latest_snapshot_id(house_id)
+        version = store.daily_version(house_id)
         with self._lock:
             cached = self._cache.get(house_id)
-            if cached and cached.snapshot_id == latest:
+            if cached and cached.snapshot_id == latest and cached.daily_version == version:
                 return cached
-        analysis = analyse_house(store, house_id, rules_for(self._config, house_id), snapshot_id=latest)
+        analysis = analyse_house(
+            store, house_id, rules_for(self._config, house_id), snapshot_id=latest, daily_version=version
+        )
         if analysis is not None:
             with self._lock:
                 self._cache[house_id] = analysis

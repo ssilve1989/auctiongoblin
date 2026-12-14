@@ -149,10 +149,14 @@ class ObservedDays:
     commodities: float
     commodity_ids: frozenset[int]
 
+    def watched(self, item_id: int) -> float:
+        """Watched days for the item's kind."""
+        return self.commodities if item_id in self.commodity_ids else self.items
+
     def for_item(self, item_id: int) -> float:
         """Watched days for the item's kind, never less than one: a few hours of data
         shouldn't extrapolate wildly."""
-        return max(1.0, self.commodities if item_id in self.commodity_ids else self.items)
+        return max(1.0, self.watched(item_id))
 
     @property
     def least(self) -> float:

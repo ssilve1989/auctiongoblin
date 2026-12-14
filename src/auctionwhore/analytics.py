@@ -35,7 +35,8 @@ DAY = 86400
 FAIR_WINDOW_S = 7 * DAY  # "normal price" = median over the last 7 days
 RANK_WINDOW_S = 14 * DAY
 HISTORY_WINDOW_S = 21 * DAY  # loaded for analysis: 14 days of signals plus backtest lookback
-MIN_HISTORY_H = 48  # no signals until this many hours have actually been collected
+MIN_HISTORY_H = 48  # no signals until this many hours have actually been collected...
+DAILY_MIN_DAYS = 5  # ...unless the last week has this many complete days of daily history
 SEASONAL_MIN_DAYS = 7  # hour-of-day patterns need at least a week of days with data
 MIN_SEASONAL_HOURS = 6  # ...and enough hours of the day covered to compare
 MIN_SCALE_FRACTION = 0.03  # treat moves under 3% of fair as noise, however stable the item
@@ -91,6 +92,7 @@ class Signal:
     best_buy_hour: int | None  # UTC hour, when seasonality is known
     best_sell_hour: int | None
     hour_effect_pct: float  # peak-to-trough size of the hour-of-day pattern
+    basis: Literal["hourly", "daily"] = "hourly"  # what normal price, trend and rank rest on
 
     @property
     def code(self) -> int:
@@ -165,28 +167,54 @@ def hour_profile(hours: list[int], values: list[int]) -> dict[int, float] | None
     return profile if len(profile) >= MIN_SEASONAL_HOURS else None
 
 
+@dataclass
+class DailyPrices:
+    """Complete days of market price for one item (backfilled or rolled up from our
+    snapshots), oldest first. Stands in for hourly history while ours is too short."""
+
+    days: list[int] = field(default_factory=list)  # UTC day start
+    market: list[int] = field(default_factory=list)
+
+
 def buy_limit(fair: int, rules: Rules) -> int:
     """Highest unit price worth paying for an item whose normal price is `fair`."""
     return int(int(fair * (1 - rules.cut)) * (1 - rules.margin))
 
 
 def analyse(
-    item_id: int, s: Series, sold_per_day: float, rules: Rules, with_hour_profile: bool = True
+    item_id: int,
+    s: Series,
+    sold_per_day: float,
+    rules: Rules,
+    with_hour_profile: bool = True,
+    daily: DailyPrices | None = None,
+    sales_known: bool = True,
 ) -> Signal:
+    """`daily`, when given, stands in for hourly history shorter than MIN_HISTORY_H.
+    `sales_known` False means too little watched time to tell an illiquid item from one
+    we haven't seen sell yet: `sold_per_day` is then only a lower bound."""
     now = s.hours[-1]
     rank_start = since(s.hours, now - RANK_WINDOW_S)
     fair_start = since(s.hours, now - FAIR_WINDOW_S)
     history = len(s.hours) - rank_start  # hours actually collected in the last 14 days
     market, min_price, quantity = s.market[-1], s.min_price[-1], s.quantity[-1]
 
-    recent = s.market[fair_start:]
+    # Normal price, spread, trend and rank come from our own hours once there are enough
+    # of them, before that from the item's daily history when the last week is covered.
+    times, recent, ranked = s.hours[fair_start:], s.market[fair_start:], s.market[rank_start:]
+    basis: Literal["hourly", "daily"] = "hourly"
+    if history < MIN_HISTORY_H and daily is not None:
+        d_fair = since(daily.days, now - FAIR_WINDOW_S)
+        if len(daily.days) - d_fair >= DAILY_MIN_DAYS:
+            basis = "daily"
+            times, recent = daily.days[d_fair:], daily.market[d_fair:]
+            ranked = daily.market[since(daily.days, now - RANK_WINDOW_S) :]
     fair = int(statistics.median(recent))
     scale = robust_scale(recent, fair)
     z = (market - fair) / scale
     gap = market / fair - 1 if fair else 0.0
-    ranked = s.market[rank_start:]
     percentile = 100 * sum(1 for v in ranked if v < market) / len(ranked)
-    trend = trend_pct_per_day(s.hours[fair_start:], recent)
+    trend = trend_pct_per_day(times, recent)
     supply_median = statistics.median(s.quantity[fair_start:]) or 1
     supply_ratio = quantity / supply_median
 
@@ -197,7 +225,7 @@ def analyse(
     sell_at = max(min_price, fair)
     profit_per_unit = resale - min_price
 
-    profile = hour_profile(s.hours[rank_start:], ranked) if with_hour_profile else None
+    profile = hour_profile(s.hours[rank_start:], s.market[rank_start:]) if with_hour_profile else None
     best_buy = best_sell = None
     effect = 0.0
     if profile:
@@ -206,7 +234,7 @@ def analyse(
         effect = (profile[best_sell] - profile[best_buy]) * 100
 
     action, reason = _decide(
-        history,
+        history if basis == "hourly" else None,
         z,
         gap,
         trend,
@@ -217,6 +245,7 @@ def analyse(
         quantity,
         supply_ratio,
         rules,
+        sales_known,
     )
     return Signal(
         item_id=item_id,
@@ -238,11 +267,12 @@ def analyse(
         best_buy_hour=best_buy if effect >= 3 else None,
         best_sell_hour=best_sell if effect >= 3 else None,
         hour_effect_pct=round(effect, 1),
+        basis=basis,
     )
 
 
 def _decide(
-    history: int,
+    history: int | None,  # None: daily history stands in for ours
     z: float,
     gap: float,
     trend: float,
@@ -253,10 +283,13 @@ def _decide(
     quantity: int,
     supply_ratio: float,
     rules: Rules,
+    sales_known: bool = True,
 ) -> tuple[Action, str]:
-    if history < MIN_HISTORY_H:
+    if history is not None and history < MIN_HISTORY_H:
         return "NEW", f"collecting history ({history}h of {MIN_HISTORY_H}h)"
     if sold_per_day < rules.min_sold_per_day:
+        if not sales_known:
+            return "NEW", "waiting for a day of sales to judge how fast it sells"
         return "AVOID", f"barely sells ({sold_per_day:.1f}/day)"
     if trend <= rules.crash_pct_day:
         return "AVOID", f"falling {abs(trend):.1f}%/day"

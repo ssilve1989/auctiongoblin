@@ -5,6 +5,7 @@ from auctionwhore.analytics import (
     DAY,
     HOUR,
     Backtest,
+    DailyPrices,
     Rules,
     Series,
     analyse,
@@ -14,7 +15,7 @@ from auctionwhore.analytics import (
 )
 from auctionwhore.listings import Listing
 from auctionwhore.market import analyse_house, item_chart
-from auctionwhore.store import Store
+from auctionwhore.store import DailyRow, Store
 
 T0 = 1_800_000_000 - 1_800_000_000 % DAY  # midnight UTC
 RULES = Rules(cut=0.05, margin=0.15, min_profit=10000)
@@ -249,3 +250,79 @@ def test_analysis_is_labelled_with_the_snapshot_read_before_the_data(tmp_path: P
 
     assert analysis is not None
     assert analysis.snapshot_id == before
+
+
+def week_of_days(end: int, price: int = 100000, n: int = 7) -> DailyPrices:
+    """`n` complete days of a steady daily price, ending the day before `end`."""
+    start = end - end % DAY - n * DAY
+    return DailyPrices(
+        [start + d * DAY for d in range(n)], [int(price * (1 + 0.02 * math.sin(d))) for d in range(n)]
+    )
+
+
+def test_daily_history_stands_in_for_short_hourly_history():
+    s = series([100000, 100000, 60000])  # three hours of ours, the latest 40% under normal
+    daily = week_of_days(s.hours[-1])
+
+    signal = analyse(7, s, sold_per_day=20, rules=RULES, daily=daily)
+
+    assert signal.basis == "daily"
+    assert 98000 <= signal.fair <= 102000
+    assert signal.action == "BUY"
+
+
+def test_too_little_daily_history_still_waits():
+    s = series([100000, 100000, 60000])
+
+    signal = analyse(7, s, sold_per_day=20, rules=RULES, daily=week_of_days(s.hours[-1], n=4))
+
+    assert signal.basis == "hourly"
+    assert signal.action == "NEW"
+
+
+def test_long_own_history_ignores_daily_history():
+    s = series(wobble(72))
+
+    signal = analyse(7, s, sold_per_day=20, rules=RULES, daily=week_of_days(s.hours[-1], price=300000))
+
+    assert signal.basis == "hourly"
+    assert signal.action == "FAIR"
+
+
+def test_unknown_sales_are_new_not_avoid():
+    s = series([100000, 100000, 100000])
+    daily = week_of_days(s.hours[-1])
+
+    waiting = analyse(7, s, sold_per_day=0.0, rules=RULES, daily=daily, sales_known=False)
+    seen_selling = analyse(7, s, sold_per_day=5, rules=RULES, daily=daily, sales_known=False)
+    illiquid = analyse(7, s, sold_per_day=0.0, rules=RULES, daily=daily, sales_known=True)
+
+    assert waiting.action == "NEW"
+    assert "sales" in waiting.reason
+    assert seen_selling.action == "FAIR"
+    assert illiquid.action == "AVOID"
+
+
+def test_analyse_house_uses_backfilled_days_and_recomputes_after_a_backfill(tmp_path: Path):
+    from auctionwhore.config import Config
+    from auctionwhore.market import AnalysisCache
+
+    config = Config(client_id="a", client_secret="b", house_ids=(111,), data_dir=tmp_path)
+    store = Store(config.db_path)
+    now = T0 + 10 * DAY
+    for h in range(30):  # 30 hours of ours: one listing sells each hour
+        listings = [Listing(10_000 + h, 7, 1, 100000, "VERY_LONG")]
+        listings += [Listing(i, 7, 1, 100000, "VERY_LONG") for i in range(1, 11)]
+        store.ingest(111, "items", listings, now + h * HOUR, f"lm{h}")
+    cache = AnalysisCache(config)
+
+    assert cache.get(store, 111).signals[7].action == "NEW"
+
+    store.save_daily(
+        111, [DailyRow(7, T0 + d * DAY, 100000, 150000, 150000, 10, True) for d in range(10)], "umbral"
+    )
+    signal = cache.get(store, 111).signals[7]
+
+    assert signal.basis == "daily"
+    assert signal.fair == 150000
+    assert signal.action == "BUY"  # a third under its normal price, and selling
