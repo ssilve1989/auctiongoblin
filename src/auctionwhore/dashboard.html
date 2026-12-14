@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AuctionWhore Market</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23f2c14e'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #111317; --panel: #1a1d23; --panel2: #20242b; --line: #2c313a; --text: #e6e8eb;
+    --muted: #8b929c; --gold: #f2c14e; --silver: #c7ccd4; --copper: #d08a54;
+    --buy: #3fbf7f; --sell: #e0655a; --hold: #e3b341; --avoid: #8b929c; --fair: #5b9bd5; --new: #6d7480;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .02em; }
+  select, input { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  .meta { color: var(--muted); }
+  .pill { padding: 3px 9px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+  .pill b { color: var(--text); font-weight: 600; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 16px; padding: 16px 20px; }
+  @media (max-width: 1200px) { main { grid-template-columns: 1fr; } }
+  .cards { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .card { flex: 1; min-width: 96px; padding: 10px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; user-select: none; }
+  .card .n { font-size: 20px; font-weight: 600; }
+  .card .l { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .card.active { outline: 2px solid var(--text); }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .toolbar input { flex: 1; }
+  .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: calc(100vh - 230px); }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 6px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { position: sticky; top: 0; background: var(--panel2); color: var(--muted); font-weight: 500; cursor: pointer; user-select: none; }
+  th.sorted { color: var(--text); }
+  td.l, th.l { text-align: left; }
+  th.reason { text-align: left; }
+  td.reason { color: var(--muted); max-width: 210px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--panel2); }
+  tbody tr.sel { background: #2a2f38; }
+  .badge { display: inline-block; min-width: 46px; text-align: center; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; color: #111; }
+  .BUY { background: var(--buy); } .SELL { background: var(--sell); } .HOLD { background: var(--hold); }
+  .AVOID { background: var(--avoid); } .FAIR { background: var(--fair); } .NEW { background: var(--new); color: var(--text); }
+  .pos { color: var(--buy); } .neg { color: var(--sell); }
+  .g { color: var(--gold); } .s { color: var(--silver); } .c { color: var(--copper); }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; align-self: start; position: sticky; top: 76px; }
+  aside h2 { font-size: 15px; margin: 0 0 4px; }
+  aside h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 6px; font-weight: 500; }
+  .advice { padding: 10px 12px; border-radius: 6px; background: var(--panel2); margin: 10px 0; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+  .kv div { display: flex; justify-content: space-between; } .kv span:first-child { color: var(--muted); }
+  svg text { fill: var(--muted); font-size: 10px; }
+  .legend { display: flex; gap: 12px; color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 4px; }
+  .empty { color: var(--muted); padding: 40px; text-align: center; }
+  a { color: var(--fair); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AuctionWhore Market</h1>
+  <select id="house"></select>
+  <span class="meta" id="span"></span>
+  <span class="pill" id="backtest" title="Replays the BUY rule on past data: did the typical price over the next 3 days beat the buy price after the AH cut?"></span>
+</header>
+<main>
+  <section>
+    <div class="cards" id="cards"></div>
+    <div class="toolbar">
+      <input id="search" placeholder="Search items by name or ID" autocomplete="off">
+      <span class="meta" id="count"></span>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr id="head"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+  <aside id="detail"><div class="empty">Select an item to see its chart.</div></aside>
+</main>
+<script>
+"use strict";
+const ACTIONS = ["BUY", "SELL", "HOLD", "AVOID", "FAIR", "NEW"];
+const ACTION_HELP = {
+  BUY: "Priced well under its normal level, still selling, not in free fall.",
+  SELL: "Priced well above normal. List what you hold now.",
+  HOLD: "Price is depressed. Don't sell into it; wait for recovery.",
+  AVOID: "Falling hard or barely selling.",
+  FAIR: "Near its normal price.",
+  NEW: "Not enough history yet (needs 48 hours).",
+};
+const COLUMNS = [
+  { key: "name", label: "Item", cls: "l", fmt: (s) => esc(s.name || "Item " + s.item_id) },
+  { key: "action", label: "Signal", cls: "l", fmt: (s) => `<span class="badge ${s.action}">${s.action}</span>` },
+  { key: "reason", label: "Why", cls: "reason", fmt: (s) => esc(s.reason) },
+  { key: "min_price", label: "Cheapest", fmt: (s) => money(s.min_price) },
+  { key: "fair", label: "Normal", fmt: (s) => money(s.fair) },
+  { key: "vsFair", label: "vs normal", fmt: (s) => pct(s.vsFair) },
+  { key: "trend_pct_day", label: "Trend/day", fmt: (s) => pct(s.trend_pct_day) },
+  { key: "sold_per_day", label: "Sold/day", fmt: (s) => s.sold_per_day.toFixed(1) },
+  { key: "supply_ratio", label: "Supply", fmt: (s) => s.supply_ratio.toFixed(2) + "x" },
+  { key: "profit_per_unit", label: "Buy profit/unit", fmt: (s) => (s.action === "BUY" ? money(s.profit_per_unit) : '<span class="meta">-</span>') },
+];
+
+const state = { house: null, data: null, filter: null, search: "", sort: "score", desc: true, selected: null };
+const $ = (id) => document.getElementById(id);
+
+function esc(text) {
+  return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+function money(copper) {
+  if (copper == null) return "-";
+  const neg = copper < 0; copper = Math.abs(Math.round(copper));
+  const g = Math.floor(copper / 10000), s = Math.floor((copper % 10000) / 100), c = copper % 100;
+  let out = "";
+  if (g) out += `<span class="g">${g.toLocaleString()}g</span> `;
+  if (g || s) out += `<span class="s">${s}s</span> `;
+  if (!g) out += `<span class="c">${c}c</span>`;
+  return (neg ? "-" : "") + out.trim();
+}
+function moneyText(copper) {
+  const g = copper / 10000;
+  return g >= 1 ? g.toFixed(g >= 100 ? 0 : 2) + "g" : (copper / 100).toFixed(0) + "s";
+}
+function pct(v) {
+  if (v == null || !isFinite(v)) return "-";
+  const cls = v > 0.05 ? "pos" : v < -0.05 ? "neg" : "";
+  return `<span class="${cls}">${v > 0 ? "+" : ""}${v.toFixed(1)}%</span>`;
+}
+function localHour(utcHour) {
+  const d = new Date(); d.setUTCHours(utcHour, 0, 0, 0);
+  return d.toLocaleTimeString([], { hour: "numeric" });
+}
+function ago(ts) {
+  const m = Math.round((Date.now() / 1000 - ts) / 60);
+  if (m < 1) return "just now";
+  return m < 60 ? `${m} min ago` : `${(m / 60).toFixed(1)} h ago`;
+}
+async function getJSON(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function loadHouses() {
+  const houses = await getJSON("/api/houses");
+  $("house").innerHTML = houses.map((h) =>
+    `<option value="${h.id}">${esc(h.name)} (${h.id})${h.blackwater ? " - Blackwater" : ""}</option>`).join("");
+  const saved = Number(localStorage.getItem("aw.house"));
+  state.house = houses.some((h) => h.id === saved) ? saved : houses[0]?.id;
+  $("house").value = state.house;
+  await loadAnalysis();
+}
+
+async function loadAnalysis() {
+  if (state.house == null) return;
+  try {
+    state.data = await getJSON(`/api/analysis?house=${state.house}`);
+  } catch (e) {
+    state.data = null;
+    $("rows").innerHTML = `<tr><td class="empty" colspan="${COLUMNS.length}">No data for this house yet.</td></tr>`;
+    return;
+  }
+  for (const s of state.data.signals) {
+    s.vsFair = s.fair ? (s.market / s.fair - 1) * 100 : 0;
+    // Default ordering: strongest actionable signals first.
+    const weight = { BUY: 4, SELL: 3, HOLD: 2, AVOID: 0, FAIR: 1, NEW: 0 }[s.action];
+    s.score = weight * 1e12 + Math.max(0, s.profit_per_unit) * Math.max(1, s.sold_per_day) + Math.abs(s.z);
+  }
+  renderHeader();
+  renderCards();
+  renderTable();
+  if (state.selected) loadItem(state.selected);
+}
+
+function renderHeader() {
+  const d = state.data;
+  $("span").textContent = `${d.historyDays} days of history, data ${ago(d.lastTs)}, cut ${(d.cut * 100).toFixed(0)}%, min profit ${moneyText(d.minProfit)}`;
+  const bt = d.backtest;
+  $("backtest").innerHTML = bt.signals >= 10
+    ? `BUY backtest: <b>${(bt.hitRate * 100).toFixed(0)}%</b> profitable, median <b>${bt.medianReturnPct > 0 ? "+" : ""}${bt.medianReturnPct}%</b> over ${bt.signals} signals`
+    : `BUY backtest: not enough history yet (${bt.signals} signals). Treat signals as unvalidated.`;
+}
+
+function renderCards() {
+  const counts = Object.fromEntries(ACTIONS.map((a) => [a, 0]));
+  for (const s of state.data.signals) counts[s.action]++;
+  $("cards").innerHTML = ACTIONS.map((a) =>
+    `<div class="card ${state.filter === a ? "active" : ""}" data-action="${a}" title="${ACTION_HELP[a]}">
+       <div class="n"><span class="badge ${a}">${a}</span> ${counts[a]}</div>
+       <div class="l">${ACTION_HELP[a].split(".")[0]}</div></div>`).join("");
+  for (const el of $("cards").children) {
+    el.onclick = () => { state.filter = state.filter === el.dataset.action ? null : el.dataset.action; renderCards(); renderTable(); };
+  }
+}
+
+function visibleSignals() {
+  const q = state.search.trim().toLowerCase();
+  let rows = state.data.signals.filter((s) =>
+    (!state.filter || s.action === state.filter) &&
+    (!q || String(s.item_id) === q || (s.name || "").toLowerCase().includes(q)));
+  const key = state.sort, dir = state.desc ? -1 : 1;
+  rows.sort((a, b) => {
+    const av = key === "name" ? (a.name || "") : a[key], bv = key === "name" ? (b.name || "") : b[key];
+    return av < bv ? -dir : av > bv ? dir : 0;
+  });
+  return rows;
+}
+
+function renderTable() {
+  $("head").innerHTML = COLUMNS.map((c) =>
+    `<th class="${c.cls || ""} ${state.sort === c.key ? "sorted" : ""}" data-key="${c.key}">${c.label}${state.sort === c.key ? (state.desc ? " ▾" : " ▴") : ""}</th>`).join("");
+  for (const th of $("head").children) {
+    th.onclick = () => {
+      const key = th.dataset.key;
+      state.desc = state.sort === key ? !state.desc : key !== "name";
+      state.sort = key; renderTable();
+    };
+  }
+  const rows = visibleSignals();
+  const shown = rows.slice(0, 500);
+  $("count").textContent = `${rows.length.toLocaleString()} items${rows.length > shown.length ? " (showing 500)" : ""}`;
+  $("rows").innerHTML = shown.map((s) =>
+    `<tr data-id="${s.item_id}" class="${s.item_id === state.selected ? "sel" : ""}">${COLUMNS.map((c) => `<td class="${c.cls || ""}">${c.fmt(s)}</td>`).join("")}</tr>`).join("");
+  for (const tr of $("rows").children) tr.onclick = () => loadItem(Number(tr.dataset.id));
+}
+
+async function loadItem(itemId) {
+  state.selected = itemId;
+  for (const tr of $("rows").children) tr.classList.toggle("sel", Number(tr.dataset.id) === itemId);
+  let item;
+  try { item = await getJSON(`/api/item?house=${state.house}&item=${itemId}`); }
+  catch (e) { $("detail").innerHTML = `<div class="empty">No history for this item.</div>`; return; }
+  renderDetail(item);
+}
+
+function advice(s) {
+  if (!s) return "No signal.";
+  const hours = s.best_buy_hour != null
+    ? ` Prices tend to be lowest around ${localHour(s.best_buy_hour)} and highest around ${localHour(s.best_sell_hour)} (${s.hour_effect_pct}% swing).` : "";
+  switch (s.action) {
+    case "BUY": return `<b>Buy</b> anything listed under ${money(s.buy_below)} (now ${money(s.min_price)}). Normal price is ${money(s.fair)}, so resale after the cut is about ${money(Math.round(s.fair * (1 - state.data.cut)))}.${hours}`;
+    case "SELL": return `<b>Sell</b> what you hold. List at about ${money(s.sell_at)}; that's ${(s.vsFair).toFixed(0)}% above its normal ${money(s.fair)}.${hours}`;
+    case "HOLD": return `<b>Hold.</b> Price is ${Math.abs(s.vsFair).toFixed(0)}% under normal. If you must list, don't go under ${money(s.fair)}.${hours}`;
+    case "AVOID": return `<b>Avoid.</b> ${esc(s.reason)}.`;
+    case "NEW": return `Collecting history: ${s.history_hours} of 48 hours.`;
+    default: return `Fairly priced. Normal is ${money(s.fair)}; list at ${money(s.sell_at)} if selling.${hours}`;
+  }
+}
+
+function renderDetail(item) {
+  const s = item.signal;
+  if (s) s.vsFair = s.fair ? (s.market / s.fair - 1) * 100 : 0;
+  const name = item.name || `Item ${item.itemId}`;
+  $("detail").innerHTML = `
+    <h2>${esc(name)} ${s ? `<span class="badge ${s.action}">${s.action}</span>` : ""}</h2>
+    <div class="meta">#${item.itemId} · <a href="https://www.wowhead.com/classic/item=${item.itemId}" target="_blank" rel="noopener">Wowhead</a></div>
+    <div class="advice">${advice(s)}</div>
+    ${s ? `<div class="kv">
+      <div><span>Cheapest</span><span>${money(s.min_price)}</span></div>
+      <div><span>Normal (7d)</span><span>${money(s.fair)}</span></div>
+      <div><span>Buy below</span><span>${money(s.buy_below)}</span></div>
+      <div><span>Sell at</span><span>${money(s.sell_at)}</span></div>
+      <div><span>Deviation</span><span>${s.z.toFixed(1)}σ</span></div>
+      <div><span>14d rank</span><span>${s.percentile.toFixed(0)}%</span></div>
+      <div><span>Trend</span><span>${pct(s.trend_pct_day)}/day</span></div>
+      <div><span>Sold/day</span><span>${s.sold_per_day.toFixed(1)}</span></div>
+      <div><span>Listed</span><span>${s.quantity.toLocaleString()}</span></div>
+      <div><span>Supply</span><span>${s.supply_ratio.toFixed(2)}x normal</span></div>
+    </div>` : ""}
+    <h3>Price, 14 days</h3>${priceChart(item, s)}
+    <div class="legend"><span><i style="background:var(--gold)"></i>market</span><span><i style="background:var(--fair)"></i>cheapest</span><span><i style="background:var(--muted)"></i>normal</span><span><i style="background:var(--buy)"></i>buy below</span></div>
+    <h3>Units listed</h3>${barChart(item.hours.map((h, i) => [h, item.quantity[i]]), 60, "var(--silver)")}
+    <h3>Units sold per day (inferred)</h3>${item.salesPerDay.length ? barChart(item.salesPerDay, 60, "var(--buy)", true) : '<div class="meta">No sales seen yet.</div>'}
+    <h3>Price by hour of day (your time)</h3>${hourChart(item.hourProfile)}`;
+}
+
+function scaleFn(min, max, a, b) { const span = max - min || 1; return (v) => a + (v - min) / span * (b - a); }
+
+function priceChart(item, s) {
+  const W = 408, H = 170, P = { l: 52, r: 6, t: 8, b: 18 };
+  if (item.hours.length < 2) return '<div class="meta">Not enough data.</div>';
+  const values = item.market.concat(item.min, s ? [s.fair, s.buy_below] : []);
+  const lo = Math.min(...values) * 0.97, hi = Math.max(...values) * 1.03;
+  const x = scaleFn(item.hours[0], item.hours[item.hours.length - 1], P.l, W - P.r), y = scaleFn(lo, hi, H - P.b, P.t);
+  const path = (arr) => arr.map((v, i) => `${i ? "L" : "M"}${x(item.hours[i]).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const hline = (v, color, dash) => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="${color}" stroke-dasharray="${dash}" />`;
+  const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<text x="${P.l - 4}" y="${y(v) + 3}" text-anchor="end">${moneyText(v)}</text>`).join("");
+  const days = [];
+  for (let t = item.hours[0] - (item.hours[0] % 86400) + 86400; t < item.hours[item.hours.length - 1]; t += 86400 * 2) {
+    days.push(`<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" })}</text>`);
+  }
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}">${ticks}${days.join("")}
+    ${s ? hline(s.fair, "var(--muted)", "4 3") + hline(s.buy_below, "var(--buy)", "2 3") : ""}
+    <path d="${path(item.min)}" fill="none" stroke="var(--fair)" stroke-width="1" opacity=".8"/>
+    <path d="${path(item.market)}" fill="none" stroke="var(--gold)" stroke-width="1.6"/></svg>`;
+}
+
+function barChart(pairs, H, color, daily) {
+  const W = 408, P = { l: 52, r: 6, t: 4, b: 14 };
+  const max = Math.max(...pairs.map((p) => p[1]), 1);
+  const x = scaleFn(pairs[0][0], pairs[pairs.length - 1][0] + (daily ? 86400 : 3600), P.l, W - P.r);
+  const bw = Math.max(1, (W - P.l - P.r) / pairs.length - (daily ? 3 : 0.5));
+  const bars = pairs.map(([t, v]) => {
+    const h = (v / max) * (H - P.t - P.b);
+    return `<rect x="${x(t).toFixed(1)}" y="${(H - P.b - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${color}" opacity=".75"><title>${new Date(t * 1000).toLocaleString()}: ${v}</title></rect>`;
+  }).join("");
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}"><text x="${P.l - 4}" y="${P.t + 8}" text-anchor="end">${max.toLocaleString()}</text>${bars}</svg>`;
+}
+
+function hourChart(profile) {
+  if (!profile) return '<div class="meta">Needs a week of data to show daily patterns.</div>';
+  const W = 408, H = 80, P = { l: 52, r: 6, t: 6, b: 16 };
+  const local = [];
+  for (const [h, ratio] of Object.entries(profile)) {
+    const d = new Date(); d.setUTCHours(Number(h), 0, 0, 0);
+    local.push([d.getHours(), ratio]);
+  }
+  local.sort((a, b) => a[0] - b[0]);
+  const vals = local.map((p) => p[1]);
+  const lo = Math.min(...vals, 1) - 0.01, hi = Math.max(...vals, 1) + 0.01;
+  const y = scaleFn(lo, hi, H - P.b, P.t), bw = (W - P.l - P.r) / 24;
+  const bars = local.map(([h, r]) => {
+    const top = Math.min(y(r), y(1)), height = Math.abs(y(r) - y(1));
+    return `<rect x="${P.l + h * bw + 1}" y="${top}" width="${bw - 2}" height="${Math.max(height, 1)}" fill="${r >= 1 ? "var(--sell)" : "var(--buy)"}" opacity=".8"><title>${h}:00 ${((r - 1) * 100).toFixed(1)}%</title></rect>`;
+  }).join("");
+  const labels = [0, 6, 12, 18].map((h) => `<text x="${P.l + h * bw + bw / 2}" y="${H - 3}" text-anchor="middle">${h}:00</text>`).join("");
+  return `<svg width="100%" viewBox="0 0 ${W} ${H}"><line x1="${P.l}" x2="${W - P.r}" y1="${y(1)}" y2="${y(1)}" stroke="var(--line)"/>
+    <text x="${P.l - 4}" y="${y(hi) + 8}" text-anchor="end">+${((hi - 1) * 100).toFixed(0)}%</text>
+    <text x="${P.l - 4}" y="${y(lo)}" text-anchor="end">${((lo - 1) * 100).toFixed(0)}%</text>${bars}${labels}</svg>`;
+}
+
+$("house").onchange = () => { state.house = Number($("house").value); localStorage.setItem("aw.house", state.house); state.selected = null; loadAnalysis(); };
+$("search").oninput = (e) => { state.search = e.target.value; renderTable(); };
+loadHouses();
+setInterval(loadAnalysis, 5 * 60 * 1000);
+</script>
+</body>
+</html>

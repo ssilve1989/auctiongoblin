@@ -1,11 +1,36 @@
 # auctionwhore
 
-An auction house deal finder for **WoW: Forever**, in two parts:
+Market analysis for the **WoW: Forever** auction house. It treats every item like a stock: what's its normal price, is it cheap or expensive right now, which way is it trending, how fast does it sell, and when in the day is it cheapest and dearest. From that it tells you what to **buy**, what to **sell**, what to **hold**, and when to **relist**.
 
-- **Collector** (`auctionwhore` / `auctionwhore.exe`): every hour it downloads your auction houses' full listings from the Battle.net API, keeps the history, and estimates a market value, sales per day and a confidence score for each item. It writes the results into the addon as `Data.lua`.
-- **Addon** (`AuctionWhore`): adds market value to item tooltips, and opens a sniper next to the auction house. The sniper finds listings below **market value**, not just below vendor price, and buys them one click at a time.
+It has two parts:
 
-On Forever, TSM's sniper shows nearly everything at 100%. The likely cause (not yet confirmed) is that TSM has no market data for Forever and falls back to vendor price. This project's edge is real market values built from your own house's history. Research notes: [docs/research/forever-auction-house.md](docs/research/forever-auction-house.md).
+- **Collector** (`auctionwhore` / `auctionwhore.exe`): every hour it downloads your auction houses' full listings from the Battle.net API, keeps the history and runs the analysis. It then:
+  - serves a **dashboard** at <http://127.0.0.1:8765> with price charts and signals;
+  - writes the signals into the addon as `Data.lua`.
+- **Addon** (`AuctionWhore`):
+  - Tooltips show the signal and the best hours to buy and sell.
+  - A **Market** window lists the signals and advises on what's in your bags and on the auction house.
+  - A **sniper** buys listings under value, one click each.
+
+Research notes: [docs/research/forever-auction-house.md](docs/research/forever-auction-house.md).
+
+## Signals
+
+| Signal | Meaning |
+|---|---|
+| **BUY** | Price is well under its normal level (at least 1.5 robust deviations below the 7-day median), the item still sells at least once a day, it isn't trending down more than 3%/day, and buying clears your per-purchase profit minimum after the AH cut. |
+| **SELL** | Price is well above normal (1+ deviations). List what you hold now. |
+| **HOLD** | Price is depressed. Don't sell into it. |
+| **AVOID** | Falling 8%/day or more, or barely selling. |
+| **FAIR** | Nothing unusual. |
+| **NEW** | Under 48 hours of history. |
+
+**Signals need history:**
+- Prices and sell rates: after about a day.
+- Buy, sell and hold signals: after 48 hours.
+- Hour-of-day patterns: after a week.
+
+**The backtest is the reality check.** It replays the exact BUY rule over your stored history, seeing only the data available at each point. It then checks whether the typical price over the following 3 days beat the buy price after the cut. The dashboard header and the Market window show its hit rate. Until it has at least 10 signals, treat BUY signals as unvalidated.
 
 ## Install (players)
 
@@ -17,6 +42,14 @@ On Forever, TSM's sniper shows nearly everything at 100%. The likely cause (not 
 
 Market values need several hours of history before their confidence passes the default 0.4, and about a day before they're solid.
 
+## Dashboard
+
+While `auctionwhore` is running, open <http://127.0.0.1:8765>.
+- **Overview:** pick a house, filter by signal, search, and sort any column.
+- **Item view:** click an item for its 14-day price chart (market, cheapest, normal and buy-below lines), units listed, units sold per day, the price-by-hour pattern in your local time, and plain-language advice.
+- **Serving only:** `auctionwhore dashboard` serves stored data without collecting.
+- **Locked to your PC:** it listens on 127.0.0.1 only, so nothing outside your PC can reach it.
+
 ## In game
 
 - Item tooltips show market value with confidence, minimum buyout, quantity listed and sales per day.
@@ -25,7 +58,10 @@ Market values need several hours of history before their confidence passes the d
   - **Scan** reads the cheapest price of every item. Results stream in without stalling the game, and the button changes to **Stop** while scanning.
   - Columns: price, resale (market minus the AH cut, or vendor price marked `v`), profit each, and *up to* (if every listed unit were at that price). Click a header to sort, hover a row for the item tooltip, scroll with the mouse wheel.
   - Click a row to load its listings. The panel below shows the item's market data and the most you should pay. **Buy** is enabled only when the real purchase clears your minimum profit; commodities need Buy, then Confirm.
-- Slash commands: `/aw` (status), `/aw house <id>`, `/aw minprofit 1g`, `/aw margin 15`, `/aw conf 40`, `/aw vendor on|off`.
+- **Market window** (`/aw market`, or the Market button on the sniper):
+  - **Signals:** BUY / SELL / HOLD lists with cheapest, normal, % vs normal, trend and target price. At the auction house, click a row to load it in the sniper.
+  - **My items:** reads your bags and, at the auction house, your own auctions. For each item it says what to do: *sell now*, *hold*, *relist at the lowest price* (you were undercut), *cancel and relist later* (listed under normal while prices are depressed), or *underpriced, relist higher*. It also shows what you paid for anything bought through the sniper.
+- Slash commands: `/aw` (status), `/aw market`, `/aw house <id>`, `/aw minprofit 1g`, `/aw margin 15`, `/aw conf 40`, `/aw vendor on|off`.
 
 ## Collector commands
 
@@ -38,6 +74,9 @@ Market values need several hours of history before their confidence passes the d
 | `auctionwhore collect` | Collects and exports once. |
 | `auctionwhore deals` | Prints current below-market listings, with item names. |
 | `auctionwhore status` | Shows how much history has been collected. |
+| `auctionwhore signals` | Prints the strongest BUY and SELL signals. |
+| `auctionwhore backtest` | Shows how the BUY rule would have done on your history. |
+| `auctionwhore dashboard` | Serves the dashboard without collecting. |
 
 ## Development
 

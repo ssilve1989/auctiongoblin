@@ -38,6 +38,8 @@ local entries = {}
 local offset = 0
 local sortKey = "upTo"
 local selected        -- entry whose listings are loaded
+local pendingItemPurchase       -- { itemID, quantity, cost } awaiting confirmation
+local pendingCommodityPurchase
 local action          -- what the Buy button does next
 local pendingCommodity
 
@@ -424,6 +426,7 @@ local function onItemResults(itemKey)
         setStatus("Not enough gold.")
         return
       end
+      pendingItemPurchase = { itemID = entry.itemID, quantity = best.quantity, cost = best.buyout }
       AH.PlaceBid(best.auctionID, best.buyout)
       setAction(nil)
       setStatus("Buying...")
@@ -493,6 +496,7 @@ local function onCommodityPrice(unitPrice, totalPrice)
     label = string.format("Confirm %d for %s", pending.quantity, ns.Money(totalPrice)),
     run = function()
       AH.ConfirmCommoditiesPurchase(pending.itemID, pending.quantity)
+      pendingCommodityPurchase = { itemID = pending.itemID, quantity = pending.quantity, cost = totalPrice }
       pendingCommodity = nil
       setAction(nil)
       setStatus("Buying...")
@@ -755,6 +759,16 @@ local function createFrame()
     end
   end)
 
+  local market = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  market:SetSize(80, 24)
+  market:SetPoint("LEFT", frame.scan, "RIGHT", 4, 0)
+  market:SetText("Market")
+  market:SetScript("OnClick", function()
+    if ns.ToggleMarket then
+      ns.ToggleMarket()
+    end
+  end)
+
   frame.buy = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
   frame.buy:SetSize(300, 24)
   frame.buy:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -790,6 +804,28 @@ local function open()
     seedFromCollector()
   end
   frame:Show()
+end
+
+-- Load an item's live listings in the sniper (used by the Market window). Needs the AH open.
+function ns.SniperInspect(itemID)
+  if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+    ns.msg("open the auction house to buy.")
+    return
+  end
+  open()
+  local resale, maxBuy, reason = ns.Evaluate(itemID, false)
+  inspect({
+    itemID = itemID,
+    itemKey = AH.MakeItemKey(itemID),
+    price = 0,
+    quantity = 0,
+    resale = resale or 0,
+    maxBuy = maxBuy or 0,
+    each = 0,
+    upTo = 0,
+    reason = reason,
+    source = "market",
+  })
 end
 
 function ns.ToggleSniper()
@@ -852,9 +888,22 @@ events:SetScript("OnEvent", function(_, event, ...)
   elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
     pendingCommodity = nil
     setStatus("Price unavailable; try again.")
-  elseif event == "COMMODITY_PURCHASE_SUCCEEDED" or event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+  elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+    local done = pendingCommodityPurchase
+    if done then
+      ns.RecordPurchase(done.itemID, done.quantity, done.cost)
+      pendingCommodityPurchase = nil
+    end
+    onPurchaseDone(true)
+  elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+    local done = pendingItemPurchase
+    if done then
+      ns.RecordPurchase(done.itemID, done.quantity, done.cost)
+      pendingItemPurchase = nil
+    end
     onPurchaseDone(true)
   elseif event == "COMMODITY_PURCHASE_FAILED" then
+    pendingCommodityPurchase = nil
     onPurchaseDone(false)
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     local itemID = ...

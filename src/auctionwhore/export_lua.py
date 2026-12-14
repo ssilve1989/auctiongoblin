@@ -8,12 +8,13 @@ SavedVariables because the client overwrites those on logout.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from .analytics import BacktestResult, Signal
 from .store import Deal, ItemValue
 
-DATA_VERSION = 1
+DATA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,9 @@ class HouseExport:
     cut: float
     values: dict[int, ItemValue]
     deals: list[Deal]
+    signals: dict[int, Signal] = field(default_factory=dict)
+    history_days: float = 0.0
+    backtest: BacktestResult | None = None
 
 
 def render(region: str, ruleset_id: int, generated: int, houses: list[HouseExport]) -> str:
@@ -33,20 +37,35 @@ def render(region: str, ruleset_id: int, generated: int, houses: list[HouseExpor
         f"  generated = {generated},",
         f"  region = {_lua_string(region)},",
         f"  ruleset = {ruleset_id},",
-        "  -- items[itemID] = { marketValue, minBuyout, quantityListed, soldPerDay, confidence }",
+        "  -- items[itemID] = { marketValue, minBuyout, quantityListed, soldPerDay, confidence,",
+        "  --   action (0 new, 1 buy, 2 sell, 3 hold, 4 avoid, 5 fair), fairPrice, buyBelow, sellAt,",
+        "  --   z x100, trend %/day x10, bestBuyHourUTC (-1 unknown), bestSellHourUTC (-1 unknown) }",
         "  houses = {",
     ]
     for house in houses:
         out.append(f"    [{house.house_id}] = {{")
         out.append(f"      name = {_lua_string(house.name)},")
         out.append(f"      cut = {house.cut:g},")
+        out.append(f"      historyDays = {house.history_days:.1f},")
+        if house.backtest is not None:
+            bt = house.backtest
+            out.append(
+                f"      backtest = {{ signals = {bt.signals}, hitRate = {bt.hit_rate:.2f}, "
+                f"medianReturn = {bt.median_return_pct:g} }},"
+            )
         out.append("      items = {")
         for item_id in sorted(house.values):
             v = house.values[item_id]
-            out.append(
-                f"        [{item_id}]={{{v.market_value},{v.min_price},{v.quantity},"
-                f"{v.sold_per_day:g},{v.confidence:g}}},"
-            )
+            base = f"{v.market_value},{v.min_price},{v.quantity},{v.sold_per_day:g},{v.confidence:g}"
+            sig = house.signals.get(item_id)
+            if sig is not None:
+                base += (
+                    f",{sig.code},{sig.fair},{sig.buy_below},{sig.sell_at},{round(sig.z * 100)},"
+                    f"{round(sig.trend_pct_day * 10)},"
+                    f"{-1 if sig.best_buy_hour is None else sig.best_buy_hour},"
+                    f"{-1 if sig.best_sell_hour is None else sig.best_sell_hour}"
+                )
+            out.append(f"        [{item_id}]={{{base}}},")
         out.append("      },")
         out.append("      -- deals = { itemID, quantity, maxUnitPrice, marketValue, profit, conf }")
         out.append("      deals = {")

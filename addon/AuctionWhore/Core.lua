@@ -75,6 +75,109 @@ function ns.GetValue(itemID)
   }
 end
 
+ns.ACTIONS = { [0] = "NEW", [1] = "BUY", [2] = "SELL", [3] = "HOLD", [4] = "AVOID", [5] = "FAIR" }
+ns.ACTION_COLORS = {
+  NEW = "ff9aa0a6", BUY = "ff3fbf7f", SELL = "ffe0655a", HOLD = "ffe3b341", AVOID = "ff8b929c", FAIR = "ff5b9bd5",
+}
+
+-- Trend signal from the collector, or nil if this item has none (older Data.lua or stale).
+function ns.Signal(itemID)
+  local row = ns.Row(itemID)
+  if not row or not row[6] then
+    return nil
+  end
+  return {
+    action = ns.ACTIONS[row[6]] or "NEW",
+    market = row[1],
+    minBuyout = row[2],
+    soldPerDay = row[4],
+    fair = row[7],
+    buyBelow = row[8],
+    sellAt = row[9],
+    z = row[10] / 100,
+    trendPctDay = row[11] / 10,
+    bestBuyHour = row[12] >= 0 and row[12] or nil,
+    bestSellHour = row[13] >= 0 and row[13] or nil,
+  }
+end
+
+function ns.ColoredAction(action)
+  return "|c" .. (ns.ACTION_COLORS[action] or "ffffffff") .. action .. "|r"
+end
+
+-- UTC hour from the collector -> the player's local hour.
+function ns.LocalHour(utcHour)
+  if not utcHour then
+    return nil
+  end
+  local offset = 0
+  if date and time then
+    offset = math.floor((time(date("*t")) - time(date("!*t"))) / 3600 + 0.5)
+  end
+  return (utcHour + offset) % 24
+end
+
+function ns.PercentVsNormal(signal)
+  if not signal or not signal.fair or signal.fair == 0 then
+    return 0
+  end
+  return (signal.market / signal.fair - 1) * 100
+end
+
+-- What to do with an item you own: returns a short verdict and a suggested unit price.
+-- `listedUnit` is your own auction's unit price if you have one up, else nil.
+function ns.Recommend(itemID, listedUnit)
+  local s = ns.Signal(itemID)
+  if not s then
+    local row = ns.Row(itemID)
+    if row then
+      return "List near market", row[1]
+    end
+    return "No data", nil
+  end
+  local vs = ns.PercentVsNormal(s)
+  if listedUnit then
+    if s.action == "HOLD" and listedUnit < s.fair then
+      return string.format("Cancel: listed under normal while price is %.0f%% low; relist later", -vs), s.fair
+    end
+    if s.minBuyout < listedUnit and s.minBuyout >= s.fair * 0.95 then
+      return "Undercut: relist at the current lowest price", s.minBuyout
+    end
+    if listedUnit < s.fair * 0.9 and s.action ~= "HOLD" then
+      return "Underpriced: cancel and relist higher", s.sellAt
+    end
+    return "Keep listed", listedUnit
+  end
+  if s.action == "SELL" then
+    return string.format("Sell now: %.0f%% above normal", vs), s.sellAt
+  elseif s.action == "HOLD" or s.action == "BUY" then
+    return string.format("Hold: price %.0f%% under normal", -vs), s.fair
+  elseif s.action == "AVOID" then
+    return "Sell or vendor: falling or barely selling", s.sellAt
+  elseif s.action == "NEW" then
+    return "Not enough history yet", s.sellAt
+  end
+  return "List at normal price", s.sellAt
+end
+
+-- Purchases made through the sniper, for cost basis. Kept as running totals per item.
+function ns.RecordPurchase(itemID, quantity, totalCost)
+  ns.db.purchases = ns.db.purchases or {}
+  local entry = ns.db.purchases[itemID] or { quantity = 0, cost = 0 }
+  entry.quantity = entry.quantity + quantity
+  entry.cost = entry.cost + totalCost
+  entry.last = time and time() or nil
+  ns.db.purchases[itemID] = entry
+end
+
+function ns.AverageCost(itemID)
+  local entry = ns.db.purchases and ns.db.purchases[itemID]
+  if not entry or entry.quantity <= 0 then
+    return nil
+  end
+  return math.floor(entry.cost / entry.quantity)
+end
+
 function ns.Cut()
   local house = ns.House()
   return (house and house.cut) or 0.05
@@ -222,7 +325,7 @@ local function listHouses()
 end
 
 local function usage()
-  msg("/aw status | house [id] | minprofit <1g50s> | margin <percent> | conf <percent> | vendor on/off | sniper")
+  msg("/aw status | market | sniper | house [id] | minprofit <1g50s> | margin <percent> | conf <percent> | vendor on/off")
 end
 
 SLASH_AUCTIONWHORE1 = "/aw"
@@ -249,6 +352,11 @@ SlashCmdList.AUCTIONWHORE = function(input)
   elseif command == "sniper" then
     if ns.ToggleSniper then
       ns.ToggleSniper()
+    end
+    return
+  elseif command == "market" then
+    if ns.ToggleMarket then
+      ns.ToggleMarket()
     end
     return
   elseif command ~= "" and command ~= "status" then

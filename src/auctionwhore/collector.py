@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from .bnet import BnetClient, FetchResult
+from .bnet import BnetClient, BnetError, FetchResult
 from .config import Config
 from .export_lua import HouseExport, render, write_atomic
 from .listings import Kind, parse_auctions
+from .market import AnalysisCache
 from .store import Store
 
 Log = Callable[[str], None]
@@ -25,6 +27,21 @@ def fetch_house_names(client: BnetClient, ruleset_id: int) -> dict[int, str]:
                 name = entry.get("name")
                 names[entry["id"]] = name if isinstance(name, str) else f"House {entry['id']}"
     return names
+
+
+def data_time(last_modified: str | None, fetched_at: int) -> int:
+    """When the snapshot's data is from: the server's Last-Modified if it is sane.
+
+    Hour-of-day patterns need the data's own time, not when we happened to poll it.
+    """
+    if last_modified:
+        try:
+            stamp = int(parsedate_to_datetime(last_modified).timestamp())
+        except (TypeError, ValueError):
+            return fetched_at
+        if fetched_at - 6 * 3600 <= stamp <= fetched_at + 300:
+            return stamp
+    return fetched_at
 
 
 def collect_once(config: Config, client: BnetClient, store: Store, log: Log) -> bool:
@@ -66,8 +83,15 @@ def collect_once(config: Config, client: BnetClient, store: Store, log: Log) -> 
                 keys = ", ".join(sorted(result.data)) or "none"
                 log(f"{label}: response has no auctions list (keys: {keys}); skipped")
                 continue
+            fetched_at = int(time.time())
             ingest = store.ingest(
-                house_id, kind, parsed.listings, int(time.time()), result.last_modified, result.digest
+                house_id,
+                kind,
+                parsed.listings,
+                data_time(result.last_modified, fetched_at),
+                result.last_modified,
+                result.digest,
+                fetched_at,
             )
             changed = True
             log(
@@ -79,16 +103,18 @@ def collect_once(config: Config, client: BnetClient, store: Store, log: Log) -> 
     return changed
 
 
-def export(config: Config, store: Store, log: Log) -> Path | None:
+def export(config: Config, store: Store, log: Log, cache: AnalysisCache | None = None) -> Path | None:
     if config.addon_dir is None:
         log("addon_dir not set; skipping Data.lua export")
         return None
+    cache = cache or AnalysisCache(config)
     now = int(time.time())
     houses: list[HouseExport] = []
-    for house_id in config.house_ids:
+    for house_id in config.export_house_ids:
         values = store.item_values(house_id, now)
         cut = config.ah_cut(house_id)
         deals = store.deals(house_id, values, cut, config.min_confidence, config.min_profit_copper)
+        analysis = cache.get(store, house_id)
         houses.append(
             HouseExport(
                 house_id=house_id,
@@ -96,9 +122,30 @@ def export(config: Config, store: Store, log: Log) -> Path | None:
                 cut=cut,
                 values=values,
                 deals=deals,
+                signals=analysis.signals if analysis else {},
+                history_days=analysis.history_days if analysis else 0.0,
+                backtest=analysis.backtest if analysis else None,
             )
         )
     path = write_atomic(config.addon_dir, render(config.region, config.ruleset_id, now, houses))
     total = sum(len(h.values) for h in houses)
     log(f"wrote {path} ({total} items, {sum(len(h.deals) for h in houses)} deals). /reload in game.")
     return path
+
+
+def fill_names(client: BnetClient, store: Store, item_ids: list[int], log: Log, limit: int = 150) -> int:
+    """Look up names for items we have never looked up, a batch per collection cycle.
+
+    Each lookup can take three requests (Forever, Classic, retail namespaces), so this is
+    capped to stay far below Blizzard's rate limits.
+    """
+    missing = store.missing_names(item_ids)[:limit]
+    for item_id in missing:
+        try:
+            store.cache_name(item_id, client.item_name(item_id))
+        except BnetError as exc:
+            log(f"name lookup stopped: {exc}")
+            return 0
+    if missing:
+        log(f"looked up {len(missing)} item names")
+    return len(missing)

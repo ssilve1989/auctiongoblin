@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,6 +72,20 @@ CREATE TABLE IF NOT EXISTS item_names (
 );
 """
 
+# Applied in order to bring any database (fresh or from an older release) up to date.
+# PRAGMA user_version records how many have run.
+MIGRATIONS = [
+    # v1: flow data that can't be reconstructed later. Per item per snapshot: units newly
+    # listed and units inferred sold since the previous snapshot (NULL when there was no
+    # usable previous snapshot). Snapshots also keep the local fetch time, since `ts` is
+    # now the server's Last-Modified time when available.
+    """
+    ALTER TABLE item_snapshots ADD COLUMN listed_new INTEGER;
+    ALTER TABLE item_snapshots ADD COLUMN sold INTEGER;
+    ALTER TABLE snapshots ADD COLUMN fetched_at INTEGER;
+    """,
+]
+
 DAY_S = 86400
 WINDOW_DAYS = 14
 HALF_LIFE_DAYS = 3
@@ -109,18 +123,25 @@ class Deal:
 
 
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, shared: bool = False) -> None:
+        """`shared` allows use from several threads; callers must serialise access."""
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        self.conn = sqlite3.connect(path)
+        self.conn = sqlite3.connect(path, check_same_thread=not shared)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         # Registered in Python so we don't depend on SQLite being built with math functions.
         self.conn.create_function("aw_decay", 1, _decay, deterministic=True)
 
     def close(self) -> None:
         self.conn.close()
+
+    def _migrate(self) -> None:
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        for index in range(version, len(MIGRATIONS)):
+            self.conn.executescript(f"BEGIN; {MIGRATIONS[index]} PRAGMA user_version = {index + 1}; COMMIT;")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -143,7 +164,7 @@ class Store:
         """(Last-Modified, body digest) of the most recent stored snapshot."""
         row = self.conn.execute(
             "SELECT last_modified, digest FROM snapshots WHERE house_id = ? AND kind = ? "
-            "ORDER BY ts DESC LIMIT 1",
+            "ORDER BY id DESC LIMIT 1",
             (house_id, kind),
         ).fetchone()
         return (row[0], row[1]) if row else (None, None)
@@ -159,27 +180,41 @@ class Store:
         ts: int,
         last_modified: str | None,
         digest: str | None = None,
+        fetched_at: int | None = None,
     ) -> IngestResult:
+        """Store one snapshot. `ts` is when the data is from (server time if known)."""
         current = {listing.auction_id: listing for listing in listings}
         with self.transaction() as conn:
             prev_row = conn.execute(
-                "SELECT ts FROM snapshots WHERE house_id = ? AND kind = ? ORDER BY ts DESC LIMIT 1",
+                "SELECT ts FROM snapshots WHERE house_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
                 (house_id, kind),
             ).fetchone()
             previous = self._live_listings(house_id, kind)
 
             sales = []
-            if prev_row is not None and ts - prev_row[0] <= MAX_SALE_GAP_S:
+            # Flow numbers are only meaningful against a recent previous snapshot.
+            has_flow = prev_row is not None and 0 < ts - prev_row[0] <= MAX_SALE_GAP_S
+            if has_flow:
                 sales = infer_sales(previous, current)
+            sold_by_item: dict[int, int] = {}
+            for sale in sales:
+                sold_by_item[sale.item_id] = sold_by_item.get(sale.item_id, 0) + sale.quantity
+            listed_by_item: dict[int, int] = {}
+            if has_flow:
+                for listing in listings:
+                    if listing.auction_id not in previous:
+                        listed_by_item[listing.item_id] = (
+                            listed_by_item.get(listing.item_id, 0) + listing.quantity
+                        )
             conn.executemany(
                 "INSERT INTO sales (house_id, item_id, ts, quantity, unit_price) VALUES (?,?,?,?,?)",
                 [(house_id, s.item_id, ts, s.quantity, s.unit_price) for s in sales],
             )
 
             cur = conn.execute(
-                "INSERT INTO snapshots (house_id, kind, ts, last_modified, digest, listings) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (house_id, kind, ts, last_modified, digest, len(listings)),
+                "INSERT INTO snapshots (house_id, kind, ts, last_modified, digest, listings, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (house_id, kind, ts, last_modified, digest, len(listings), fetched_at or ts),
             )
             snapshot_id = cur.lastrowid
             if snapshot_id is None:
@@ -212,7 +247,8 @@ class Store:
             aggregates = aggregate_snapshot(listings)
             conn.executemany(
                 "INSERT INTO item_snapshots (snapshot_id, house_id, item_id, ts, min_price, "
-                "market_price, median_price, quantity, auctions) VALUES (?,?,?,?,?,?,?,?,?)",
+                "market_price, median_price, quantity, auctions, listed_new, sold) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         snapshot_id,
@@ -224,6 +260,8 @@ class Store:
                         a.median_price,
                         a.quantity,
                         a.auctions,
+                        listed_by_item.get(a.item_id, 0) if has_flow else None,
+                        sold_by_item.get(a.item_id, 0) if has_flow else None,
                     )
                     for a in aggregates
                 ],
@@ -346,6 +384,71 @@ class Store:
             )
         deals.sort(key=lambda d: d.profit * d.confidence, reverse=True)
         return deals[:limit]
+
+    def item_history(self, house_id: int, since: int) -> list[tuple[int, int, int, int, int]]:
+        """(item_id, ts, market, min_price, quantity) ordered by item then time."""
+        return self.conn.execute(
+            "SELECT item_id, ts, market_price, min_price, quantity FROM item_snapshots "
+            "WHERE house_id = ? AND ts >= ? ORDER BY item_id, ts",
+            (house_id, since),
+        ).fetchall()
+
+    def single_item_history(
+        self, house_id: int, item_id: int, since: int
+    ) -> list[tuple[int, int, int, int, int]]:
+        return self.conn.execute(
+            "SELECT item_id, ts, market_price, min_price, quantity FROM item_snapshots "
+            "WHERE house_id = ? AND item_id = ? AND ts >= ? ORDER BY ts",
+            (house_id, item_id, since),
+        ).fetchall()
+
+    def sales_history(self, house_id: int, since: int) -> dict[int, list[tuple[int, int]]]:
+        sales: dict[int, list[tuple[int, int]]] = {}
+        for item_id, ts, quantity in self.conn.execute(
+            "SELECT item_id, ts, quantity FROM sales WHERE house_id = ? AND ts >= ?", (house_id, since)
+        ):
+            sales.setdefault(item_id, []).append((ts, quantity))
+        return sales
+
+    def data_span(self, house_id: int) -> tuple[int, int] | None:
+        """(first ts, latest ts) of stored snapshots for a house."""
+        row = self.conn.execute(
+            "SELECT MIN(ts), MAX(ts) FROM snapshots WHERE house_id = ?", (house_id,)
+        ).fetchone()
+        return (row[0], row[1]) if row and row[0] is not None else None
+
+    def latest_snapshot_id(self, house_id: int) -> int:
+        row = self.conn.execute("SELECT MAX(id) FROM snapshots WHERE house_id = ?", (house_id,)).fetchone()
+        return row[0] or 0
+
+    def names(self, item_ids: Iterable[int]) -> dict[int, str]:
+        ids = list(item_ids)
+        found: dict[int, str] = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for item_id, name in self.conn.execute(
+                "SELECT item_id, name FROM item_names "
+                f"WHERE name IS NOT NULL AND item_id IN ({placeholders})",
+                chunk,
+            ):
+                found[item_id] = name
+        return found
+
+    def missing_names(self, item_ids: Iterable[int]) -> list[int]:
+        """IDs never looked up (a failed lookup is cached as NULL and not retried)."""
+        ids = list(item_ids)
+        known: set[int] = set()
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            placeholders = ",".join("?" * len(chunk))
+            known.update(
+                row[0]
+                for row in self.conn.execute(
+                    f"SELECT item_id FROM item_names WHERE item_id IN ({placeholders})", chunk
+                )
+            )
+        return [i for i in ids if i not in known]
 
     def cached_name(self, item_id: int) -> tuple[bool, str | None]:
         row = self.conn.execute("SELECT name FROM item_names WHERE item_id = ?", (item_id,)).fetchone()

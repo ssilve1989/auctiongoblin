@@ -29,6 +29,28 @@ local function addLines(tooltip, itemID)
     string.format("AW min / listed / sold per day"),
     string.format("%s / %d / %.1f", ns.Money(value.minBuyout), value.quantity, value.soldPerDay),
     GREY[1], GREY[2], GREY[3], 1, 1, 1)
+  local signal = ns.Signal(itemID)
+  if signal then
+    local vs = ns.PercentVsNormal(signal)
+    local detail
+    if signal.action == "BUY" then
+      detail = "buy under " .. ns.Money(signal.buyBelow)
+    elseif signal.action == "SELL" then
+      detail = "list at " .. ns.Money(signal.sellAt)
+    elseif signal.action == "HOLD" then
+      detail = string.format("%.0f%% under normal %s", -vs, ns.Money(signal.fair))
+    else
+      detail = "normal " .. ns.Money(signal.fair)
+    end
+    tooltip:AddDoubleLine("AW signal " .. ns.ColoredAction(signal.action),
+      detail .. string.format("  |cffaaaaaa%+.1f%%/day|r", signal.trendPctDay),
+      GOLD[1], GOLD[2], GOLD[3], 1, 1, 1)
+    if signal.bestBuyHour then
+      tooltip:AddDoubleLine("AW cheapest / dearest around",
+        string.format("%d:00 / %d:00", ns.LocalHour(signal.bestBuyHour), ns.LocalHour(signal.bestSellHour)),
+        GREY[1], GREY[2], GREY[3], 1, 1, 1)
+    end
+  end
   tooltip:Show()
 end
 

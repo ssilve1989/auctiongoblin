@@ -1,0 +1,179 @@
+"""The addon's signal/recommendation logic and Market window, run in Lua 5.1."""
+
+from pathlib import Path
+
+import pytest
+from lupa.lua51 import LuaRuntime
+
+from auctionwhore.analytics import BacktestResult, Signal
+from auctionwhore.export_lua import HouseExport, render
+from auctionwhore.store import ItemValue
+
+ADDON = Path(__file__).resolve().parent.parent / "addon" / "AuctionWhore"
+SNIPER_TESTS = Path(__file__).with_name("test_addon_sniper.py")
+
+
+def stubs() -> str:
+    """Reuse the generic WoW UI stubs from the sniper tests, minus their market data."""
+    text = SNIPER_TESTS.read_text()
+    block = text.split('STUBS = """', 1)[1].split('"""', 1)[0]
+    return block.split("-- 2,000 items", 1)[0]
+
+
+def signal(item_id: int, action: str, **overrides) -> Signal:
+    base = dict(
+        item_id=item_id,
+        action=action,
+        reason="",
+        history_hours=200,
+        market=100000,
+        min_price=100000,
+        quantity=50,
+        fair=100000,
+        z=0.0,
+        percentile=50.0,
+        trend_pct_day=0.0,
+        supply_ratio=1.0,
+        sold_per_day=10.0,
+        buy_below=80750,
+        sell_at=100000,
+        profit_per_unit=-5000,
+        best_buy_hour=None,
+        best_sell_hour=None,
+        hour_effect_pct=0.0,
+    )
+    base.update(overrides)
+    return Signal(**base)
+
+
+def value(item_id: int, market: int, min_price: int) -> ItemValue:
+    return ItemValue(item_id, market, min_price, 50, 10.0, 100, 0.05, 0.9)
+
+
+SIGNALS = {
+    1: signal(1, "SELL", market=150000, min_price=150000, sell_at=150000, z=4.0, trend_pct_day=2.5),
+    2: signal(2, "HOLD", market=80000, min_price=80000, z=-1.2, best_buy_hour=3, best_sell_hour=20),
+    3: signal(3, "BUY", market=50000, min_price=50000, z=-5.0, profit_per_unit=45000),
+    4: signal(4, "FAIR"),
+}
+
+
+@pytest.fixture
+def lua():
+    runtime = LuaRuntime(unpack_returned_tuples=True)
+    runtime.execute(stubs())
+    values = {i: value(i, s.market, s.min_price) for i, s in SIGNALS.items()}
+    house = HouseExport(
+        111,
+        "Alliance",
+        0.05,
+        values,
+        deals=[],
+        signals=SIGNALS,
+        history_days=9.5,
+        backtest=BacktestResult(signals=40, hits=30, median_return_pct=12.0, items=20),
+    )
+    runtime.execute(render("us", 2, 1_800_000_000, [house]))  # the collector's real output
+    ns = runtime.table()
+    load = runtime.eval("loadstring")
+    for name in ("Core.lua", "Sniper.lua", "Market.lua"):
+        load((ADDON / name).read_text(), name)("AuctionWhore", ns)
+    runtime.globals().ns = ns
+    runtime.execute('fire("ADDON_LOADED", "AuctionWhore")')
+    return runtime
+
+
+def test_collector_output_round_trips_into_signals(lua):
+    s = lua.eval("ns.Signal(2)")
+
+    assert s.action == "HOLD"
+    assert s.fair == 100000
+    assert s.z == pytest.approx(-1.2)
+    assert s.bestBuyHour == 3 and s.bestSellHour == 20
+    assert lua.eval("ns.Signal(4)").bestBuyHour is None
+    assert lua.eval("AuctionWhoreData.houses[111].backtest.hitRate") == 0.75
+
+
+def test_recommendations_for_things_you_hold(lua):
+    sell, sell_price = lua.eval("ns.Recommend(1)")
+    hold, hold_price = lua.eval("ns.Recommend(2)")
+
+    assert sell.startswith("Sell now: 50% above normal") and sell_price == 150000
+    assert hold.startswith("Hold: price 20% under normal") and hold_price == 100000
+
+
+def test_recommendations_for_your_listed_auctions(lua):
+    cancel, _ = lua.eval("ns.Recommend(2, 90000)")  # listed under normal while depressed
+    undercut, price = lua.eval("ns.Recommend(1, 170000)")  # someone is cheaper, still above normal
+    cheap, relist = lua.eval("ns.Recommend(4, 70000)")  # far under normal on a fair market
+    keep, _ = lua.eval("ns.Recommend(4, 100000)")
+
+    assert cancel.startswith("Cancel")
+    assert undercut.startswith("Undercut") and price == 150000
+    assert cheap.startswith("Underpriced") and relist == 100000
+    assert keep == "Keep listed"
+
+
+def test_purchase_log_gives_average_cost(lua):
+    lua.execute("ns.RecordPurchase(3, 10, 400000); ns.RecordPurchase(3, 10, 600000)")
+
+    assert lua.eval("ns.AverageCost(3)") == 50000
+    assert lua.eval("ns.AverageCost(99)") is None
+
+
+def test_market_window_lists_signals_strongest_first(lua):
+    lua.execute("ns.ToggleMarket()")
+    buy_rows = lua.eval("AuctionWhoreMarketFrame.count.text")
+    lua.execute("AuctionWhoreMarketFrame.filters[4].scripts.OnClick()")  # All
+
+    assert buy_rows == "1-1 of 1"
+    assert lua.eval("AuctionWhoreMarketFrame.count.text") == "1-4 of 4"
+    assert "9.5 days of history" in lua.eval("AuctionWhoreMarketFrame.summary.text")
+    assert "75% profitable" in lua.eval("AuctionWhoreMarketFrame.summary.text")
+
+
+def test_my_items_tab_reads_bags_and_advises(lua):
+    lua.execute(
+        """
+        C_Container = {
+          GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end,
+          GetContainerItemInfo = function(bag, slot)
+            if slot == 1 then return { itemID = 1, stackCount = 5 } end
+            return { itemID = 2, stackCount = 3 }
+          end,
+        }
+        ns.ToggleMarket()
+        AuctionWhoreMarketFrame.tabs.mine.scripts.OnClick()
+        """
+    )
+
+    assert lua.eval("AuctionWhoreMarketFrame.count.text") == "1-2 of 2"
+
+
+def test_owned_auction_that_was_undercut_says_relist(lua):
+    lua.execute(
+        """
+        C_Container = { GetContainerNumSlots = function() return 0 end }
+        C_AuctionHouse = {
+          QueryOwnedAuctions = function() end,
+          GetNumOwnedAuctions = function() return 1 end,
+          GetOwnedAuctionInfo = function()
+            return { itemKey = { itemID = 1 }, status = 0, quantity = 2, buyoutAmount = 340000 }
+          end,
+        }
+        ns.ToggleMarket()
+        AuctionWhoreMarketFrame.tabs.mine.scripts.OnClick()
+        fire("OWNED_AUCTIONS_UPDATED")
+        verdicts = {}
+        for _, f in ipairs(frames) do
+          local cells = rawget(f, "cells")
+          if type(cells) == "table" and cells.verdict and f.shown then
+            verdicts[#verdicts + 1] = cells.verdict.text
+          end
+        end
+        """
+    )
+
+    verdicts = list(lua.eval("verdicts").values())
+    assert len(verdicts) == 1
+    assert verdicts[0].startswith("Undercut")  # listed at 17g each, market cheapest is 15g

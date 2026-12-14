@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .bnet import BnetClient, BnetError
-from .collector import collect_once, export, fetch_house_names
+from .collector import collect_once, export, fetch_house_names, fill_names
 from .config import (
     BLACKWATER_HOUSE_IDS,
     Config,
@@ -21,7 +21,9 @@ from .config import (
     write_template,
 )
 from .listings import parse_auctions
+from .market import AnalysisCache
 from .store import Store
+from .web import start_dashboard
 
 
 def log(message: str) -> None:
@@ -121,25 +123,106 @@ def cmd_collect(config: Config, client: BnetClient, store: Store) -> int:
     return 0
 
 
+def start_dashboard_logged(config: Config, cache: AnalysisCache) -> bool:
+    try:
+        start_dashboard(config, cache)
+    except OSError as exc:
+        log(f"dashboard not started on port {config.dashboard_port}: {exc}")
+        return False
+    log(f"dashboard: http://127.0.0.1:{config.dashboard_port}")
+    return True
+
+
+def name_priority(cache: AnalysisCache, store: Store, config: Config) -> list[int]:
+    """Item IDs to look up names for: actionable signals first, then by liquidity."""
+    order = {"BUY": 0, "SELL": 1, "HOLD": 2, "FAIR": 3, "AVOID": 4, "NEW": 5}
+    ranked: list[tuple[int, float, int]] = []
+    for house_id in config.house_ids:
+        analysis = cache.get(store, house_id)
+        if analysis:
+            ranked.extend((order[s.action], -s.sold_per_day, s.item_id) for s in analysis.signals.values())
+    ranked.sort()
+    seen: set[int] = set()
+    return [i for _, _, i in ranked if not (i in seen or seen.add(i))]
+
+
 def cmd_run(config: Config, client: BnetClient, store: Store) -> int:
     log(
         f"collecting houses {', '.join(map(str, config.house_ids))} "
         f"every {config.poll_minutes} min. Ctrl+C to stop."
     )
+    cache = AnalysisCache(config)
+    start_dashboard_logged(config, cache)
     # Export what we already have right away: installing or updating the addon replaces
     # Data.lua with the empty placeholder, and the next new data can be an hour off.
     if store.has_snapshots():
         try:
-            export(config, store, log)
+            export(config, store, log, cache)
         except OSError as exc:
             log(f"error: {exc}")
     while True:
         try:
             if collect_once(config, client, store, log):
-                export(config, store, log)
+                export(config, store, log, cache)
+            fill_names(client, store, name_priority(cache, store, config), log)
         except (BnetError, OSError) as exc:
             log(f"error: {exc} (will retry)")
         time.sleep(config.poll_minutes * 60)
+
+
+def cmd_dashboard(config: Config) -> int:
+    if not start_dashboard_logged(config, AnalysisCache(config)):
+        return 1
+    log("serving stored data only (not collecting). Ctrl+C to stop.")
+    while True:
+        time.sleep(3600)
+
+
+def cmd_signals(config: Config, store: Store, limit: int) -> int:
+    cache = AnalysisCache(config)
+    for house_id in config.house_ids:
+        analysis = cache.get(store, house_id)
+        print(f"== house {house_id} {store.house_name(house_id) or ''}")
+        if analysis is None:
+            print("  no data yet")
+            continue
+        print(f"  {analysis.history_days:.1f} days of history, {len(analysis.signals)} items")
+        names = store.names(analysis.signals)
+        for action in ("BUY", "SELL"):
+            picked = sorted(
+                (s for s in analysis.signals.values() if s.action == action),
+                key=lambda s: (
+                    max(0, s.profit_per_unit) * max(1.0, s.sold_per_day) if action == "BUY" else s.z
+                ),
+                reverse=True,
+            )[:limit]
+            print(f"  {action} ({sum(1 for s in analysis.signals.values() if s.action == action)})")
+            for s in picked:
+                price = f"buy under {gold(s.buy_below)}" if action == "BUY" else f"list at {gold(s.sell_at)}"
+                print(
+                    f"    {names.get(s.item_id) or f'item {s.item_id}'}: {price} | now {gold(s.min_price)}"
+                    f" | normal {gold(s.fair)} | {s.sold_per_day:.1f}/day | {s.reason}"
+                )
+    return 0
+
+
+def cmd_backtest(config: Config, store: Store) -> int:
+    cache = AnalysisCache(config)
+    for house_id in config.house_ids:
+        analysis = cache.get(store, house_id)
+        if analysis is None:
+            print(f"house {house_id}: no data yet")
+            continue
+        bt = analysis.backtest
+        print(
+            f"house {house_id}: {analysis.history_days:.1f} days, "
+            f"{bt.items} liquid items with enough history, "
+            f"{bt.signals} BUY signals, {bt.hit_rate:.0%} profitable after the cut, "
+            f"median return {bt.median_return_pct:+.1f}% over 3 days"
+        )
+        if bt.signals < 10:
+            print("  too few signals to judge yet; keep collecting")
+    return 0
 
 
 def cmd_deals(config: Config, client: BnetClient, store: Store, limit: int) -> int:
@@ -194,6 +277,10 @@ def build_parser() -> argparse.ArgumentParser:
     deals = sub.add_parser("deals", help="show current below-market listings")
     deals.add_argument("--limit", type=int, default=25)
     sub.add_parser("status", help="show what has been collected")
+    signals = sub.add_parser("signals", help="print the strongest BUY and SELL signals")
+    signals.add_argument("--limit", type=int, default=15)
+    sub.add_parser("backtest", help="how the BUY rule would have done on stored history")
+    sub.add_parser("dashboard", help="serve the dashboard for stored data without collecting")
     return parser
 
 
@@ -237,6 +324,12 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_deals(config, client, store, args.limit)
             case "status":
                 return cmd_status(config, store)
+            case "signals":
+                return cmd_signals(config, store, args.limit)
+            case "backtest":
+                return cmd_backtest(config, store)
+            case "dashboard":
+                return cmd_dashboard(config)
             case _:
                 return cmd_run(config, client, store)
     except KeyboardInterrupt:

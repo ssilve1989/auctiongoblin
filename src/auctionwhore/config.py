@@ -35,8 +35,14 @@ class Config:
     addon_dir: Path | None = None
     data_dir: Path = field(default_factory=lambda: Path(user_data_dir(APP_NAME, appauthor=False)))
     cut_overrides: dict[int, float] = field(default_factory=dict)
+    addon_house_ids: tuple[int, ...] = ()  # houses written to Data.lua (default: all tracked)
+    dashboard_port: int = 8765
     min_confidence: float = 0.4
     min_profit_copper: int = 10000  # 1 gold per purchase
+
+    @property
+    def export_house_ids(self) -> tuple[int, ...]:
+        return self.addon_house_ids or self.house_ids
 
     @property
     def db_path(self) -> Path:
@@ -75,6 +81,13 @@ ruleset_id = 2
 # Reported layout: Alliance 110 111 112 119 123, Horde 113 114 115 120 124,
 # Blackwater (neutral) 116 117 118 121 125.
 house_ids = []
+
+# Houses written into the addon's Data.lua. Defaults to all of house_ids; list just the
+# one you trade on to keep the file small and login fast.
+# addon_house_ids = [111]
+
+# Local dashboard with charts and signals: http://127.0.0.1:8765 while `run` is going.
+dashboard_port = 8765
 
 # Minutes between checks. Blizzard refreshes the data about once an hour;
 # unchanged data is skipped, so checking more often only costs a tiny request.
@@ -140,6 +153,10 @@ def parse_config(raw: dict[str, object]) -> Config:
     if not isinstance(house_ids_raw, list) or not all(isinstance(h, int) for h in house_ids_raw):
         raise ConfigError("house_ids must be a list of integers")
 
+    addon_house_ids_raw = raw.get("addon_house_ids", [])
+    if not isinstance(addon_house_ids_raw, list) or not all(isinstance(h, int) for h in addon_house_ids_raw):
+        raise ConfigError("addon_house_ids must be a list of integers")
+
     addon_dir_raw = _str(raw, "addon_dir")
     data_dir_raw = _str(raw, "data_dir")
 
@@ -159,6 +176,8 @@ def parse_config(raw: dict[str, object]) -> Config:
         region=region,
         ruleset_id=_int(raw, "ruleset_id", defaults.ruleset_id),
         house_ids=tuple(house_ids_raw),
+        addon_house_ids=tuple(addon_house_ids_raw),
+        dashboard_port=_int(raw, "dashboard_port", defaults.dashboard_port),
         poll_minutes=max(5, _int(raw, "poll_minutes", defaults.poll_minutes)),
         addon_dir=Path(addon_dir_raw).expanduser() if addon_dir_raw else None,
         data_dir=Path(data_dir_raw).expanduser() if data_dir_raw else defaults.data_dir,

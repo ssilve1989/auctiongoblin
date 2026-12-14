@@ -4,6 +4,7 @@
 a = Analysis(
     ["src/auctionwhore/__main__.py"],
     pathex=["src"],
+    datas=[("src/auctionwhore/dashboard.html", "auctionwhore")],
     excludes=["tkinter", "unittest", "pydoc"],
 )
 pyz = PYZ(a.pure)
