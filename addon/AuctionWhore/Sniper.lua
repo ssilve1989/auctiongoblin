@@ -426,7 +426,9 @@ local function onItemResults(itemKey)
         setStatus("Not enough gold.")
         return
       end
-      pendingItemPurchase = { itemID = entry.itemID, quantity = best.quantity, cost = best.buyout }
+      pendingItemPurchase = {
+        auctionID = best.auctionID, itemID = entry.itemID, quantity = best.quantity, cost = best.buyout,
+      }
       AH.PlaceBid(best.auctionID, best.buyout)
       setAction(nil)
       setStatus("Buying...")
@@ -814,6 +816,13 @@ function ns.SniperInspect(itemID)
   end
   open()
   local resale, maxBuy, reason = ns.Evaluate(itemID, false)
+  local s = ns.Signal(itemID)
+  if s and s.action == "BUY" then
+    -- Use the trend signal's limit, so the Market window and the sniper agree.
+    resale = math.floor(s.fair * (1 - ns.Cut()))
+    maxBuy = s.buyBelow
+    reason = string.format("trend: %.0f%% vs normal", ns.PercentVsNormal(s))
+  end
   inspect({
     itemID = itemID,
     itemKey = AH.MakeItemKey(itemID),
@@ -865,6 +874,7 @@ events:SetScript("OnEvent", function(_, event, ...)
     scan.processed = 0
     open()
   elseif event == "AUCTION_HOUSE_CLOSED" then
+    pendingItemPurchase, pendingCommodityPurchase = nil, nil
     if scan.active then
       stopScan("")
     end
@@ -896,8 +906,10 @@ events:SetScript("OnEvent", function(_, event, ...)
     end
     onPurchaseDone(true)
   elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+    local auctionID = ...
     local done = pendingItemPurchase
-    if done then
+    -- Only log the auction this window bid on, not a purchase made elsewhere in the AH UI.
+    if done and (auctionID == nil or auctionID == done.auctionID) then
       ns.RecordPurchase(done.itemID, done.quantity, done.cost)
       pendingItemPurchase = nil
     end

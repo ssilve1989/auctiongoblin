@@ -126,7 +126,27 @@ end
 
 -- What to do with an item you own: returns a short verdict and a suggested unit price.
 -- `listedUnit` is your own auction's unit price if you have one up, else nil.
-function ns.Recommend(itemID, listedUnit)
+-- Signals older than this are too stale to justify cancelling and relisting.
+ns.STALE_HOURS = 3
+
+-- Rough deposit lost by cancelling. Uses the client's own figure for commodities when it
+-- has one; otherwise assumes a 48h listing at 15% of vendor price per 12h (the classic
+-- rule, unconfirmed on Forever), so it errs towards keeping the listing.
+function ns.EstimatedDeposit(itemID, quantity)
+  local AH = C_AuctionHouse
+  if AH and AH.CalculateCommodityDeposit then
+    local ok, deposit = pcall(AH.CalculateCommodityDeposit, itemID, 3, quantity)
+    if ok and type(deposit) == "number" then
+      return deposit
+    end
+  end
+  local vendor = ns.VendorPrice(itemID, true) or 0
+  return math.floor(vendor * 0.6) * quantity
+end
+
+-- Advice for an item you hold (listedUnit nil) or have listed at listedUnit each.
+-- Returns verdict text and the price it suggests, or nil.
+function ns.Recommend(itemID, listedUnit, quantity)
   local s = ns.Signal(itemID)
   if not s then
     local row = ns.Row(itemID)
@@ -137,13 +157,24 @@ function ns.Recommend(itemID, listedUnit)
   end
   local vs = ns.PercentVsNormal(s)
   if listedUnit then
-    if s.action == "HOLD" and listedUnit < s.fair then
-      return string.format("Cancel: listed under normal while price is %.0f%% low; relist later", -vs), s.fair
+    local age = ns.DataAgeHours()
+    if age and age > ns.STALE_HOURS then
+      return string.format("Keep listed (prices %.0fh old)", age), listedUnit
+    end
+    quantity = quantity or 1
+    local keep = 1 - ns.Cut()
+    local deposit = ns.EstimatedDeposit(itemID, quantity)
+    -- A cancel only pays if relisting gains more than the deposit plus the profit minimum.
+    local function worthRelisting(newUnit)
+      return (newUnit - listedUnit) * quantity * keep - deposit >= ns.db.minProfit
+    end
+    if s.action == "HOLD" and listedUnit < s.fair and worthRelisting(s.fair) then
+      return string.format("Cancel: price is %.0f%% low; relist at normal later", -vs), s.fair
     end
     if s.minBuyout < listedUnit and s.minBuyout >= s.fair * 0.95 then
-      return "Undercut: relist at the current lowest price", s.minBuyout
+      return "Undercut: cancel and relist at the lowest price", s.minBuyout
     end
-    if listedUnit < s.fair * 0.9 and s.action ~= "HOLD" then
+    if listedUnit < s.fair * 0.9 and s.action ~= "HOLD" and s.action ~= "AVOID" and worthRelisting(s.sellAt) then
       return "Underpriced: cancel and relist higher", s.sellAt
     end
     return "Keep listed", listedUnit
@@ -153,7 +184,7 @@ function ns.Recommend(itemID, listedUnit)
   elseif s.action == "HOLD" or s.action == "BUY" then
     return string.format("Hold: price %.0f%% under normal", -vs), s.fair
   elseif s.action == "AVOID" then
-    return "Sell or vendor: falling or barely selling", s.sellAt
+    return "Sell soon: falling or barely selling", s.minBuyout
   elseif s.action == "NEW" then
     return "Not enough history yet", s.sellAt
   end

@@ -385,13 +385,16 @@ class Store:
         deals.sort(key=lambda d: d.profit * d.confidence, reverse=True)
         return deals[:limit]
 
-    def item_history(self, house_id: int, since: int) -> list[tuple[int, int, int, int, int]]:
-        """(item_id, ts, market, min_price, quantity) ordered by item then time."""
-        return self.conn.execute(
-            "SELECT item_id, ts, market_price, min_price, quantity FROM item_snapshots "
-            "WHERE house_id = ? AND ts >= ? ORDER BY item_id, ts",
-            (house_id, since),
-        ).fetchall()
+    def item_history(self, house_id: int, since: int) -> Iterator[tuple[int, int, int, int, int]]:
+        """(item_id, ts, market, min_price, quantity) ordered by item then time, streamed
+        from the cursor so a whole house's history is never held in memory."""
+        return iter(
+            self.conn.execute(
+                "SELECT item_id, ts, market_price, min_price, quantity FROM item_snapshots "
+                "WHERE house_id = ? AND ts >= ? ORDER BY item_id, ts",
+                (house_id, since),
+            )
+        )
 
     def single_item_history(
         self, house_id: int, item_id: int, since: int
@@ -402,13 +405,22 @@ class Store:
             (house_id, item_id, since),
         ).fetchall()
 
-    def sales_history(self, house_id: int, since: int) -> dict[int, list[tuple[int, int]]]:
-        sales: dict[int, list[tuple[int, int]]] = {}
-        for item_id, ts, quantity in self.conn.execute(
-            "SELECT item_id, ts, quantity FROM sales WHERE house_id = ? AND ts >= ?", (house_id, since)
-        ):
-            sales.setdefault(item_id, []).append((ts, quantity))
-        return sales
+    def units_sold(self, house_id: int, since: int) -> dict[int, int]:
+        """Inferred units sold per item since `since`, summed in SQL."""
+        return dict(
+            self.conn.execute(
+                "SELECT item_id, SUM(quantity) FROM sales WHERE house_id = ? AND ts >= ? GROUP BY item_id",
+                (house_id, since),
+            ).fetchall()
+        )
+
+    def daily_sales(self, house_id: int, item_id: int, since: int) -> list[tuple[int, int]]:
+        """(UTC day start, units) for one item."""
+        return self.conn.execute(
+            "SELECT ts - ts % 86400 AS day, SUM(quantity) FROM sales "
+            "WHERE house_id = ? AND item_id = ? AND ts >= ? GROUP BY day ORDER BY day",
+            (house_id, item_id, since),
+        ).fetchall()
 
     def data_span(self, house_id: int) -> tuple[int, int] | None:
         """(first ts, latest ts) of stored snapshots for a house."""

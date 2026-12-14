@@ -88,12 +88,44 @@ def test_spike_is_a_sell_with_sell_price_at_market():
 
 def test_mild_depression_says_hold():
     prices = wobble(200, amplitude=0.01)
-    prices[-1] = 92000  # under normal but not a deep enough discount to buy
+    prices[-1] = 86000  # 14% under normal: worth holding, not a deep enough discount to buy
 
     signal = analyse(7, series(prices), sold_per_day=20, rules=RULES)
 
     assert signal.action == "HOLD", signal.reason
     assert signal.sell_at == signal.fair  # don't list below normal
+
+
+def test_small_moves_on_stable_items_are_fair():
+    """On a very stable item 7% is many deviations but less than the cut plus noise."""
+    up, down = wobble(200, amplitude=0.005), wobble(200, amplitude=0.005)
+    up[-1], down[-1] = 107000, 93000
+
+    assert analyse(7, series(up), sold_per_day=20, rules=RULES).action == "FAIR"
+    assert analyse(7, series(down), sold_per_day=20, rules=RULES).action == "FAIR"
+
+
+def test_depressed_and_still_falling_is_avoid_not_hold():
+    prices = [int(100000 * (0.95 ** (h / 24))) for h in range(200)]  # -5%/day
+    prices[-1] = int(prices[-2] * 0.8)
+
+    signal = analyse(7, series(prices), sold_per_day=20, rules=RULES)
+
+    assert signal.action == "AVOID", signal.reason
+    assert "falling" in signal.reason
+
+
+def test_signals_use_real_time_when_collection_has_gaps():
+    """A PC that only collects 6 hours a day still reaches 48 collected hours and a week of history."""
+    hours = [d * 86400 + h * 3600 for d in range(12) for h in range(18, 24)]
+    prices = [100000] * len(hours)
+    prices[-1] = 150000
+    s = Series(hours, prices, prices, [50] * len(hours))
+
+    signal = analyse(7, s, sold_per_day=20, rules=RULES)
+
+    assert signal.history_hours == 72
+    assert signal.action == "SELL"
 
 
 def test_illiquid_and_crashing_items_are_avoided():
@@ -137,6 +169,24 @@ def test_backtest_scores_a_mean_reverting_market():
     assert result.signals >= 3
     assert result.hit_rate == 1.0
     assert result.median_return_pct > 40
+
+
+def test_backtest_works_when_only_evenings_are_collected():
+    # 6 collected hours a day for 21 days: 126 snapshots, dips every 4 days at 20:00.
+    hours = [d * 86400 + h * 3600 for d in range(21) for h in range(18, 24)]
+    prices = wobble(len(hours))
+    for i, hour in enumerate(hours):
+        if hour // 86400 % 4 == 3 and hour % 86400 == 20 * 3600:
+            prices[i] = 60000
+    s = Series(hours, prices, prices, [50] * len(hours))
+
+    bt = Backtest(RULES, step_h=1)
+    bt.add(s, sold_per_day=20)
+    result = bt.result()
+
+    # Days 3 and 7 fall before 48 collected hours; day 19 has no 3-day outcome yet.
+    assert result.signals == 2
+    assert result.hit_rate == 1.0
 
 
 def test_backtest_punishes_a_falling_knife():

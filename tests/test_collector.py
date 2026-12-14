@@ -70,10 +70,10 @@ def test_collect_then_export_writes_loadable_data(tmp_path: Path):
     assert path is not None
     content = path.read_text()
     ast.parse(content)
-    assert "[111] = {" in content
+    assert "AuctionWhoreData.houses[111] = house" in content
     assert 'name = "Alliance AH"' in content
-    assert "[7]={1000,1000,1," in content
-    assert "[2589]={45,45,20," in content
+    assert "t[7]={1000,1000,1," in content
+    assert "t[2589]={45,45,20," in content
 
 
 def test_unchanged_data_is_not_stored_twice(tmp_path: Path):

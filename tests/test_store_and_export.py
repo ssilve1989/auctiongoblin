@@ -135,3 +135,47 @@ def test_server_time_is_used_when_sane():
     assert data_time(None, fetched) == fetched
     assert data_time("garbage", fetched) == fetched
     assert data_time("Thu, 01 Jan 2026 00:00:00 GMT", fetched) == fetched  # implausibly old
+
+
+def test_data_file_loads_past_lua_constant_limit():
+    """Lua 5.1 caps a function at ~262k constants; 10 houses x 8,000 items is ~500k."""
+    import random
+
+    from lupa.lua51 import LuaRuntime
+
+    from auctionwhore.analytics import Signal
+    from auctionwhore.store import ItemValue
+
+    rng = random.Random(1)
+    houses = []
+    for h in range(10):
+        values, signals = {}, {}
+        for i in range(8000):
+            values[i] = ItemValue(i, rng.randint(1, 10**7), rng.randint(1, 10**7), 5, 1.5, 100, 0.1, 0.5)
+            signals[i] = Signal(
+                i,
+                "FAIR",
+                "",
+                200,
+                1,
+                1,
+                5,
+                rng.randint(1, 10**7),
+                0.5,
+                50.0,
+                1.0,
+                1.0,
+                3.0,
+                rng.randint(1, 10**7),
+                rng.randint(1, 10**7),
+                0,
+                None,
+                None,
+                0.0,
+            )
+        houses.append(HouseExport(100 + h, "H", 0.05, values, [], signals, 3.0, None))
+    lua = LuaRuntime()
+
+    lua.execute(render("us", 2, T0, houses))
+
+    assert lua.eval("AuctionWhoreData.houses[109].items[7999][7]") == houses[9].signals[7999].fair

@@ -8,8 +8,8 @@ from dataclasses import dataclass
 
 from .analytics import (
     DAY,
-    HOUR,
-    RANK_WINDOW_H,
+    HISTORY_WINDOW_S,
+    RANK_WINDOW_S,
     Backtest,
     BacktestResult,
     Rules,
@@ -18,13 +18,14 @@ from .analytics import (
     analyse,
     hour_profile,
     iter_series,
-    sold_per_day,
+    per_day,
+    since,
 )
 from .config import Config
 from .store import Store
 
 # Items not seen in the last few hours have no current price to act on.
-STALE_AFTER_S = 6 * HOUR
+STALE_AFTER_S = 6 * 3600
 SALES_WINDOW_S = 7 * DAY
 
 
@@ -52,17 +53,18 @@ def analyse_house(store: Store, house_id: int, rules: Rules) -> HouseAnalysis | 
     if span is None:
         return None
     first_ts, last_ts = span
-    since = last_ts - RANK_WINDOW_H * HOUR
-    sales = store.sales_history(house_id, last_ts - SALES_WINDOW_S)
     sales_since = max(first_ts, last_ts - SALES_WINDOW_S)
+    sold = store.units_sold(house_id, sales_since)
 
     signals: dict[int, Signal] = {}
     backtest = Backtest(rules)
-    for item_id, series in iter_series(store.item_history(house_id, since)):
+    # Signals look at 14 days; the extra week loaded gives the backtest its lookback.
+    for item_id, series in iter_series(store.item_history(house_id, last_ts - HISTORY_WINDOW_S)):
         if last_ts - series.hours[-1] > STALE_AFTER_S:
             continue
-        spd = sold_per_day(sales.get(item_id, []), sales_since, last_ts)
-        signals[item_id] = analyse(item_id, series, spd, rules)
+        spd = per_day(sold.get(item_id, 0), sales_since, last_ts)
+        recent = since(series.hours, series.hours[-1] - RANK_WINDOW_S)
+        signals[item_id] = analyse(item_id, _tail(series, recent), spd, rules)
         if spd >= rules.min_sold_per_day:
             backtest.add(series, spd)
 
@@ -89,16 +91,18 @@ def item_chart(store: Store, house_id: int, item_id: int, days: int = 14) -> Ite
     span = store.data_span(house_id)
     if span is None:
         return None
-    since = span[1] - days * DAY
-    series = next(iter_series(store.single_item_history(house_id, item_id, since)), None)
+    start = span[1] - days * DAY
+    series = next(iter_series(store.single_item_history(house_id, item_id, start)), None)
     if series is None:
         return None
-    by_day: dict[int, int] = {}
-    for ts, quantity in store.sales_history(house_id, since).get(item_id, []):
-        day = ts - ts % DAY
-        by_day[day] = by_day.get(day, 0) + quantity
     _, s = series
-    return ItemChart(item_id, s, sorted(by_day.items()), hour_profile(s.hours, s.market))
+    return ItemChart(item_id, s, store.daily_sales(house_id, item_id, start), hour_profile(s.hours, s.market))
+
+
+def _tail(s: Series, start: int) -> Series:
+    if start == 0:
+        return s
+    return Series(s.hours[start:], s.market[start:], s.min_price[start:], s.quantity[start:])
 
 
 class AnalysisCache:

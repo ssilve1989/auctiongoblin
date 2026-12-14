@@ -146,7 +146,7 @@ local function buildMine()
   for itemID in pairs(ids) do
     if ns.Row(itemID) then
       local listing = auctions[itemID]
-      local verdict, price = ns.Recommend(itemID, listing and listing.unit)
+      local verdict, price = ns.Recommend(itemID, listing and listing.unit, listing and listing.count)
       local cost = ns.AverageCost(itemID)
       if cost and price then
         local profit = math.floor(price * (1 - ns.Cut())) - cost
@@ -253,6 +253,11 @@ local function render()
       summary = summary .. string.format(", BUY backtest %.0f%% profitable (median %+.0f%%)", bt.hitRate * 100, bt.medianReturn)
     else
       summary = summary .. ", BUY signals not yet validated"
+    end
+    local age = ns.DataAgeHours()
+    if age then
+      local text = string.format(" | prices %.0fh old", age)
+      summary = summary .. (age > ns.STALE_HOURS and ("|cffe0655a" .. text .. " (run the collector, then /reload)|r") or text)
     end
   else
     summary = "No collector data loaded."
@@ -421,6 +426,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("BAG_UPDATE_DELAYED")
+events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:SetScript("OnEvent", function(_, event)
   if event == "AUCTION_HOUSE_SHOW" then
     if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
@@ -430,6 +436,15 @@ events:SetScript("OnEvent", function(_, event)
     readOwnedAuctions()
     if frame and frame:IsShown() and tab == "mine" then
       refresh()
+    end
+  elseif event == "GET_ITEM_INFO_RECEIVED" then
+    -- names arrive in bursts; one redraw covers them
+    if frame and frame:IsShown() and not frame.namePending and C_Timer then
+      frame.namePending = true
+      C_Timer.After(0.3, function()
+        frame.namePending = nil
+        render()
+      end)
     end
   elseif event == "BAG_UPDATE_DELAYED" then
     if frame and frame:IsShown() and tab == "mine" then

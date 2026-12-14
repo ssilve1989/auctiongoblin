@@ -19,18 +19,25 @@ Research notes: [docs/research/forever-auction-house.md](docs/research/forever-a
 | Signal | Meaning |
 |---|---|
 | **BUY** | Price is well under its normal level (at least 1.5 robust deviations below the 7-day median), the item still sells at least once a day, it isn't trending down more than 3%/day, and buying clears your per-purchase profit minimum after the AH cut. |
-| **SELL** | Price is well above normal (1+ deviations). List what you hold now. |
-| **HOLD** | Price is depressed. Don't sell into it. |
-| **AVOID** | Falling 8%/day or more, or barely selling. |
+| **SELL** | Price is at least 10% and 1 deviation above normal. List what you hold now. |
+| **HOLD** | Price is at least 10% under normal but not falling. Don't sell into the dip. |
+| **AVOID** | Barely selling, falling 8%/day or more, or depressed *and* still falling 3%/day or more. Don't buy. If you hold some, don't wait for a recovery. |
 | **FAIR** | Nothing unusual. |
 | **NEW** | Under 48 hours of history. |
 
-**Signals need history:**
-- Prices and sell rates: after about a day.
-- Buy, sell and hold signals: after 48 hours.
-- Hour-of-day patterns: after a week.
+**Signals need history.** The waits count hours actually collected, so a PC that's off at night takes longer:
+- Until then, everything shows **NEW**.
+- Buy, sell and hold signals: after 48 collected hours.
+- Hour-of-day patterns: after 7 days with data. Only the hours your PC was collecting appear.
+- Backtest: meaningful after a couple of weeks.
 
-**The backtest is the reality check.** It replays the exact BUY rule over your stored history, seeing only the data available at each point. It then checks whether the typical price over the following 3 days beat the buy price after the cut. The dashboard header and the Market window show its hit rate. Until it has at least 10 signals, treat BUY signals as unvalidated.
+**The backtest is the reality check.** It replays the exact BUY rule over your stored history, seeing only the data available at each point. It then checks whether the typical price over the following 3 days beat the buy price after the cut. The dashboard header and the Market window show its hit rate. Until it has at least 10 signals, treat BUY signals as unvalidated. SELL, HOLD and the relist advice are not backtested.
+
+**Relist advice is conservative.**
+- Cancelling an auction loses the deposit. The addon only suggests cancel-and-relist when the gain covers the deposit plus your minimum profit.
+- For items it can't get the deposit from the client, it estimates it with the classic rule. That rule is not yet confirmed on Forever.
+- Advice on your listings is switched off when the data is more than 3 hours old.
+- `Data.lua` is only read at login or `/reload`.
 
 ## Install (players)
 

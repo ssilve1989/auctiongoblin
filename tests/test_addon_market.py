@@ -103,15 +103,35 @@ def test_recommendations_for_things_you_hold(lua):
 
 
 def test_recommendations_for_your_listed_auctions(lua):
-    cancel, _ = lua.eval("ns.Recommend(2, 90000)")  # listed under normal while depressed
+    cancel, _ = lua.eval("ns.Recommend(2, 80000, 5)")  # 5 listed under normal while depressed
     undercut, price = lua.eval("ns.Recommend(1, 170000)")  # someone is cheaper, still above normal
-    cheap, relist = lua.eval("ns.Recommend(4, 70000)")  # far under normal on a fair market
+    cheap, relist = lua.eval("ns.Recommend(4, 70000, 1)")  # far under normal on a fair market
     keep, _ = lua.eval("ns.Recommend(4, 100000)")
 
     assert cancel.startswith("Cancel")
     assert undercut.startswith("Undercut") and price == 150000
     assert cheap.startswith("Underpriced") and relist == 100000
     assert keep == "Keep listed"
+
+
+def test_no_cancel_when_gain_does_not_cover_deposit_and_minimum(lua):
+    small, _ = lua.eval("ns.Recommend(2, 99000, 1)")  # relisting gains under 1g
+
+    lua.execute(
+        "C_AuctionHouse = { CalculateCommodityDeposit = function(_, _, qty) return 200000 * qty end }"
+    )
+    costly, _ = lua.eval("ns.Recommend(4, 70000, 1)")  # 2.85g gain, 20g deposit
+
+    assert small == "Keep listed"
+    assert costly == "Keep listed"
+
+
+def test_no_relist_advice_on_stale_prices(lua):
+    lua.execute("AuctionWhoreData.generated = GetServerTime() - 5 * 3600")
+
+    verdict, _ = lua.eval("ns.Recommend(2, 80000, 5)")
+
+    assert verdict.startswith("Keep listed (prices 5h old)")
 
 
 def test_purchase_log_gives_average_cost(lua):
