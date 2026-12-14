@@ -4,8 +4,8 @@ from pathlib import Path
 import httpx
 from luaparser import ast
 
-from auctionwhore.bnet import BnetClient
-from auctionwhore.collector import collect_once, export
+from auctionwhore.bnet import BnetClient, BnetError
+from auctionwhore.collector import collect_once, export, fill_names
 from auctionwhore.config import Config
 from auctionwhore.store import Store
 
@@ -113,3 +113,54 @@ def test_export_without_addon_dir_is_skipped(tmp_path: Path):
     _, config, _, store, logs = setup(tmp_path)
 
     assert export(replace(config, addon_dir=None), store, logs.append) is None
+
+
+class NameClient:
+    """Stands in for BnetClient.item_name: names, unknown items, and items that error."""
+
+    def __init__(self, names: dict[int, str | None], broken: frozenset[int] = frozenset()) -> None:
+        self.names = names
+        self.broken = broken
+        self.asked: list[int] = []
+
+    def item_name(self, item_id: int) -> str | None:
+        self.asked.append(item_id)
+        if item_id in self.broken:
+            raise BnetError(f"GET /data/wow/item/{item_id}: HTTP 500")
+        return self.names.get(item_id)
+
+
+def test_one_failing_item_does_not_block_the_names_after_it(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    client = NameClient({2: "Dawn Armor", 3: "Linen Cloth"}, broken=frozenset({1}))
+
+    fill_names(client, store, [1, 2, 3], lambda _msg: None)
+
+    assert store.names([1, 2, 3]) == {2: "Dawn Armor", 3: "Linen Cloth"}
+    assert store.missing_names([1, 2, 3]) == [1]
+
+
+def test_repeated_errors_pause_lookups_until_the_next_cycle(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    client = NameClient({4: "Silk Cloth"}, broken=frozenset({1, 2, 3}))
+
+    fill_names(client, store, [1, 2, 3, 4], lambda _msg: None)
+
+    assert client.asked == [1, 2, 3]
+    assert store.missing_names([1, 2, 3, 4]) == [1, 2, 3, 4]
+
+
+def test_items_blizzard_has_no_name_for_are_retried_after_a_week(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    store.cache_name(9, None, now=1_000_000)
+
+    assert store.missing_names([9], now=1_000_000 + 6 * 86400) == []
+    assert store.missing_names([9], now=1_000_000 + 8 * 86400) == [9]
+
+
+def test_names_unknown_before_the_upgrade_are_retried(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    store.conn.execute("INSERT INTO item_names (item_id, name) VALUES (9, NULL), (10, 'Wool Cloth')")
+    store.conn.commit()
+
+    assert store.missing_names([9, 10]) == [9]

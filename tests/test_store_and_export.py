@@ -4,7 +4,7 @@ from luaparser import ast
 
 from auctionwhore.export_lua import HouseExport, render, write_atomic
 from auctionwhore.listings import Listing
-from auctionwhore.store import Store
+from auctionwhore.store import MIGRATIONS, Store
 
 HOUR = 3600
 T0 = 1_800_000_000
@@ -108,7 +108,7 @@ def test_old_database_is_migrated_in_place(tmp_path: Path):
 
     store = Store(path)
 
-    assert store.conn.execute("PRAGMA user_version").fetchone() == (1,)
+    assert store.conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),)
     row = store.conn.execute("SELECT market_price, listed_new, sold FROM item_snapshots").fetchone()
     assert row == (6, None, None)
     Store(path).close()  # reopening doesn't re-run migrations
@@ -208,4 +208,4 @@ def test_concurrent_first_opens_of_an_old_database_both_succeed(tmp_path: Path):
         t.join()
 
     assert errors == []
-    assert Store(path).conn.execute("PRAGMA user_version").fetchone() == (1,)
+    assert Store(path).conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),)

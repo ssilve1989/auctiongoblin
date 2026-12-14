@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import Protocol
 
 from .bnet import BnetClient, BnetError, FetchResult
 from .config import Config
@@ -15,6 +16,10 @@ from .market import AnalysisCache
 from .store import Store
 
 Log = Callable[[str], None]
+
+
+class NameSource(Protocol):
+    def item_name(self, item_id: int) -> str | None: ...
 
 
 def fetch_house_names(client: BnetClient, ruleset_id: int) -> dict[int, str]:
@@ -135,27 +140,40 @@ def export(config: Config, store: Store, log: Log, cache: AnalysisCache | None =
 
 
 def fill_names(
-    client: BnetClient,
+    client: NameSource,
     store: Store,
     item_ids: list[int],
     log: Log,
-    limit: int = 150,
+    limit: int = 1000,
+    budget_s: float = 300.0,
     stop: Callable[[], bool] = lambda: False,
 ) -> int:
-    """Look up names for items we have never looked up, a batch per collection cycle.
+    """Look up names for items that have none yet, a batch per collection cycle.
 
-    Each lookup can take three requests (Forever, Classic, retail namespaces), so this is
-    capped to stay far below Blizzard's rate limits.
+    Each lookup can take three requests (Forever, Classic, retail namespaces). 1000 items
+    per 20-minute cycle is at most ~9000 requests an hour, a quarter of Blizzard's hourly
+    allowance. One item that keeps erroring is skipped rather than blocking the rest.
     """
-    missing = store.missing_names(item_ids)[:limit]
-    for item_id in missing:
-        if stop():
-            return 0
+    missing = store.missing_names(item_ids)
+    deadline = time.monotonic() + budget_s
+    looked_up = unnamed = failures = 0
+    for item_id in missing[:limit]:
+        if stop() or time.monotonic() > deadline:
+            break
         try:
-            store.cache_name(item_id, client.item_name(item_id))
+            name = client.item_name(item_id)
         except BnetError as exc:
-            log(f"name lookup stopped: {exc}")
-            return 0
-    if missing:
-        log(f"looked up {len(missing)} item names")
-    return len(missing)
+            failures += 1
+            if failures >= 3:
+                log(f"name lookup paused until next cycle: {exc}")
+                break
+            continue
+        failures = 0
+        store.cache_name(item_id, name)
+        looked_up += 1
+        unnamed += name is None
+    if looked_up:
+        left = len(missing) - looked_up
+        note = f", {unnamed} unknown to Blizzard (retried weekly)" if unnamed else ""
+        log(f"looked up {looked_up} item names{note}; {left} still to look up")
+    return looked_up

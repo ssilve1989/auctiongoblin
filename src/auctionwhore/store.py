@@ -86,9 +86,14 @@ MIGRATIONS = [
     ALTER TABLE item_snapshots ADD COLUMN sold INTEGER;
     ALTER TABLE snapshots ADD COLUMN fetched_at INTEGER;
     """,
+    # v2: when a name lookup last ran, so items Blizzard had no name for get retried.
+    """
+    ALTER TABLE item_names ADD COLUMN checked_at INTEGER;
+    """,
 ]
 
 DAY_S = 86400
+NAME_RETRY_S = 7 * DAY_S  # retry items Blizzard had no name for after this long
 WINDOW_DAYS = 14
 HALF_LIFE_DAYS = 3
 
@@ -478,9 +483,11 @@ class Store:
                 found[item_id] = name
         return found
 
-    def missing_names(self, item_ids: Iterable[int]) -> list[int]:
-        """IDs never looked up (a failed lookup is cached as NULL and not retried)."""
+    def missing_names(self, item_ids: Iterable[int], now: int | None = None) -> list[int]:
+        """IDs to look up: never looked up, or looked up with no name more than
+        NAME_RETRY_S ago (Blizzard's item data fills in over time)."""
         ids = list(item_ids)
+        retry_before = (int(time.time()) if now is None else now) - NAME_RETRY_S
         known: set[int] = set()
         for start in range(0, len(ids), 500):
             chunk = ids[start : start + 500]
@@ -488,7 +495,9 @@ class Store:
             known.update(
                 row[0]
                 for row in self.conn.execute(
-                    f"SELECT item_id FROM item_names WHERE item_id IN ({placeholders})", chunk
+                    f"SELECT item_id FROM item_names WHERE item_id IN ({placeholders}) "
+                    "AND (name IS NOT NULL OR checked_at >= ?)",
+                    [*chunk, retry_before],
                 )
             )
         return [i for i in ids if i not in known]
@@ -497,9 +506,13 @@ class Store:
         row = self.conn.execute("SELECT name FROM item_names WHERE item_id = ?", (item_id,)).fetchone()
         return (True, row[0]) if row else (False, None)
 
-    def cache_name(self, item_id: int, name: str | None) -> None:
+    def cache_name(self, item_id: int, name: str | None, now: int | None = None) -> None:
+        checked_at = int(time.time()) if now is None else now
         with self.transaction() as conn:
-            conn.execute("INSERT OR REPLACE INTO item_names (item_id, name) VALUES (?, ?)", (item_id, name))
+            conn.execute(
+                "INSERT OR REPLACE INTO item_names (item_id, name, checked_at) VALUES (?, ?, ?)",
+                (item_id, name, checked_at),
+            )
 
     def stats(self) -> list[tuple[int, str, int, int, int]]:
         """(house_id, kind, snapshots, first_ts, last_ts) per tracked house/kind."""

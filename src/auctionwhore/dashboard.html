@@ -340,7 +340,9 @@ function renderTable() {
   }
   const rows = visibleSignals();
   const shown = rows.slice(0, 500);
-  $("count").textContent = `${rows.length.toLocaleString()} items${rows.length > shown.length ? " (showing 500)" : ""}`;
+  const unnamed = state.search.trim() ? state.data.signals.filter((s) => !s.name).length : 0;
+  $("count").textContent = `${rows.length.toLocaleString()} items${rows.length > shown.length ? " (showing 500)" : ""}` +
+    (unnamed ? ` · ${unnamed.toLocaleString()} items have no name yet and only match by item ID` : "");
   $("rows").innerHTML = shown.map((s) =>
     `<tr data-id="${s.item_id}" class="${s.item_id === state.selected ? "sel" : ""}">${COLUMNS.map((c) => `<td class="${c.cls || ""}">${c.fmt(s)}</td>`).join("")}</tr>`).join("");
   for (const tr of $("rows").children) tr.onclick = () => loadItem(Number(tr.dataset.id));
