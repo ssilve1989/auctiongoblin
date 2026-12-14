@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import random
 import sqlite3
+import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -128,12 +130,28 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.conn = sqlite3.connect(path, check_same_thread=not shared)
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.executescript(SCHEMA)
-        self._migrate()
+        self._set_up()
         # Registered in Python so we don't depend on SQLite being built with math functions.
         self.conn.create_function("aw_decay", 1, _decay, deterministic=True)
+
+    def _set_up(self, attempts: int = 50) -> None:
+        """Switch to WAL, create tables and migrate, retrying while another connection
+        is doing the same: SQLite reports the WAL switch as locked at once, without
+        waiting out the busy timeout, so connections opened together (the window's
+        dashboard and its collector) can collide."""
+        for attempt in range(attempts):
+            try:
+                self.conn.execute("PRAGMA journal_mode=WAL")
+                self.conn.execute("PRAGMA foreign_keys=ON")
+                self.conn.executescript(SCHEMA)
+                self._migrate()
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or attempt == attempts - 1:
+                    raise
+                if self.conn.in_transaction:
+                    self.conn.rollback()
+                time.sleep(0.05 + random.random() * 0.05)
 
     def close(self) -> None:
         self.conn.close()

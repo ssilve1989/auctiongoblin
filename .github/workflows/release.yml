@@ -20,8 +20,11 @@ jobs:
       - run: mise run lint
       - run: mise run test
 
+  # macOS and Windows runners use plan minutes at 10x and 2x, so the executables are
+  # built only for a release tag or when the workflow is started by hand.
   build:
     needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +61,7 @@ jobs:
 
   addon:
     needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

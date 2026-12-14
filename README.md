@@ -115,7 +115,7 @@ mise run install-addon # copy the addon into your local Forever AddOns folder (k
 mise run collector -- probe
 ```
 
-CI (`.github/workflows/release.yml`) tests every push. It builds the Windows and macOS executables plus the addon zip, and attaches them to a GitHub Release when you push a `v*` tag.
+CI (`.github/workflows/release.yml`) tests every push on Linux. The Windows and macOS executables and the addon zip are built only when you push a `v*` tag (then attached to a GitHub Release) or run the workflow by hand (`gh workflow run build`), because macOS and Windows runners cost extra plan minutes.
 
 ## How the numbers work
 
