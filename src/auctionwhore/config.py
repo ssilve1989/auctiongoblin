@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +20,7 @@ FACTION_CUT = 0.05
 BLACKWATER_CUT = 0.15
 
 REGIONS = ("us", "eu", "kr", "tw")
+DEFAULT_UPDATE_REPO = "ssilve1989/auctionwhore"
 
 
 class ConfigError(Exception):
@@ -39,6 +42,13 @@ class Config:
     dashboard_port: int = 8765
     min_confidence: float = 0.4
     min_profit_copper: int = 10000  # 1 gold per purchase
+    auto_update: bool = True
+    github_token: str = ""
+    update_repo: str = DEFAULT_UPDATE_REPO
+
+    @property
+    def has_credentials(self) -> bool:
+        return bool(self.client_id and self.client_secret)
 
     @property
     def export_house_ids(self) -> tuple[int, ...]:
@@ -62,50 +72,99 @@ def default_config_path() -> Path:
 
 
 CONFIG_TEMPLATE = """\
-# auctionwhore collector configuration.
+# auctionwhore collector configuration. The app's Settings page rewrites this file.
 #
 # 1. Create an API client at https://develop.battle.net/access/clients
 #    (any name; redirect URL can be http://localhost). Paste its ID and secret below.
 #    You can also leave these empty and set BNET_CLIENT_ID / BNET_CLIENT_SECRET instead.
-client_id = ""
-client_secret = ""
+client_id = {client_id}
+client_secret = {client_secret}
 
 # us, eu, kr or tw
-region = "us"
+region = {region}
 
 # Forever has rulesets instead of realms: 1 PvP, 2 Normal, 3 RP, 15 RP-PvP.
 # All rulesets currently report the same auction houses.
-ruleset_id = 2
+ruleset_id = {ruleset_id}
 
 # Auction house IDs to track. Run `auctionwhore houses` to list them.
 # Reported layout: Alliance 110 111 112 119 123, Horde 113 114 115 120 124,
 # Blackwater (neutral) 116 117 118 121 125.
-house_ids = []
+house_ids = {house_ids}
 
 # Houses written into the addon's Data.lua. Defaults to all of house_ids; list just the
 # one you trade on to keep the file small and login fast.
-# addon_house_ids = [111]
+{addon_house_ids_line}
 
-# Local dashboard with charts and signals: http://127.0.0.1:8765 while `run` is going.
-dashboard_port = 8765
+# Local dashboard with charts and signals: http://127.0.0.1:8765 while the app runs.
+dashboard_port = {dashboard_port}
 
 # Minutes between checks. Blizzard refreshes the data about once an hour;
 # unchanged data is skipped, so checking more often only costs a tiny request.
-poll_minutes = 20
+poll_minutes = {poll_minutes}
 
 # The AuctionWhore addon folder. The collector writes Data.lua here.
 # Windows example: 'C:\\Program Files (x86)\\World of Warcraft\\_forever_\\Interface\\AddOns\\AuctionWhore'
 # macOS example:   '/Applications/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore'
-addon_dir = "{addon_dir}"
+addon_dir = {addon_dir}
+
+# Where price history is stored. Leave commented to use the per-user data folder.
+{data_dir_line}
 
 # Deals must have at least this confidence (0-1) and total profit per purchase
 # (copper; 10000 = 1g) to be listed. The addon has its own setting for the sniper.
-min_confidence = 0.4
-min_profit_copper = 10000
+min_confidence = {min_confidence}
+min_profit_copper = {min_profit_copper}
 
-# Override the auction house cut for a house, e.g. {{ "111" = 0.05 }}
+# Updates: the app checks the latest GitHub release and, when auto_update is on,
+# installs it (collector and addon) and restarts itself. The repository is private, so
+# a GitHub token with read access to it is needed (or set AUCTIONWHORE_GITHUB_TOKEN).
+auto_update = {auto_update}
+github_token = {github_token}
+update_repo = {update_repo}
+
+# Override the auction house cut for a house, e.g. "111" = 0.05
 [cuts]
-"""
+{cuts}"""
+
+
+def toml_str(value: str) -> str:
+    """A TOML basic string. JSON escapes are valid TOML escapes once non-ASCII is left as is."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def toml_ints(values: tuple[int, ...]) -> str:
+    return "[" + ", ".join(str(v) for v in values) + "]"
+
+
+def render_config(config: Config) -> str:
+    default_data_dir = Config(client_id="", client_secret="").data_dir
+    return CONFIG_TEMPLATE.format(
+        client_id=toml_str(config.client_id),
+        client_secret=toml_str(config.client_secret),
+        region=toml_str(config.region),
+        ruleset_id=config.ruleset_id,
+        house_ids=toml_ints(config.house_ids),
+        addon_house_ids_line=(
+            f"addon_house_ids = {toml_ints(config.addon_house_ids)}"
+            if config.addon_house_ids
+            else "# addon_house_ids = [111]"
+        ),
+        dashboard_port=config.dashboard_port,
+        poll_minutes=config.poll_minutes,
+        addon_dir=toml_str(config.addon_dir.as_posix() if config.addon_dir else ""),
+        data_dir_line=(
+            f"data_dir = {toml_str(config.data_dir.as_posix())}"
+            if config.data_dir != default_data_dir
+            else f"# data_dir = {toml_str(default_data_dir.as_posix())}"
+        ),
+        min_confidence=repr(config.min_confidence),
+        min_profit_copper=config.min_profit_copper,
+        auto_update="true" if config.auto_update else "false",
+        github_token=toml_str(config.github_token),
+        update_repo=toml_str(config.update_repo),
+        cuts="".join(f"{toml_str(str(h))} = {cut!r}\n" for h, cut in sorted(config.cut_overrides.items())),
+    )
 
 
 def guess_addon_dir() -> str:
@@ -120,12 +179,24 @@ def guess_addon_dir() -> str:
     return ""
 
 
+def template_config() -> Config:
+    addon_dir = guess_addon_dir()
+    return Config(client_id="", client_secret="", addon_dir=Path(addon_dir) if addon_dir else None)
+
+
 def write_template(path: Path) -> None:
+    save_config(path, template_config())
+
+
+def save_config(path: Path, config: Config) -> None:
+    """Write atomically so a crash mid-save never leaves a half-written config."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(CONFIG_TEMPLATE.format(addon_dir=guess_addon_dir()), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(render_config(config), encoding="utf-8")
+    os.replace(tmp, path)
 
 
-def load_config(path: Path | None = None) -> Config:
+def load_config(path: Path | None = None, require_credentials: bool = True) -> Config:
     path = path or default_config_path()
     if not path.exists():
         raise ConfigError(f"No config file at {path}. Run `auctionwhore init` first.")
@@ -133,13 +204,15 @@ def load_config(path: Path | None = None) -> Config:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
-    return parse_config(raw)
+    return parse_config(raw, require_credentials)
 
 
-def parse_config(raw: dict[str, object]) -> Config:
+def parse_config(raw: dict[str, object], require_credentials: bool = True) -> Config:
+    """Validate a config table. Without `require_credentials`, missing Battle.net
+    credentials are allowed so the setup form can show a half-filled config."""
     client_id = os.environ.get("BNET_CLIENT_ID") or _str(raw, "client_id")
     client_secret = os.environ.get("BNET_CLIENT_SECRET") or _str(raw, "client_secret")
-    if not client_id or not client_secret:
+    if require_credentials and (not client_id or not client_secret):
         raise ConfigError(
             "Battle.net client_id and client_secret are required "
             "(config file or BNET_CLIENT_ID / BNET_CLIENT_SECRET)."
@@ -167,7 +240,18 @@ def parse_config(raw: dict[str, object]) -> Config:
     for key, value in cuts_raw.items():
         if not isinstance(value, int | float) or not 0 <= value < 1:
             raise ConfigError(f"cut for house {key} must be a number between 0 and 1")
-        cut_overrides[int(key)] = float(value)
+        try:
+            house = int(key)
+        except ValueError as exc:
+            raise ConfigError(f"[cuts] key {key!r} must be a house id") from exc
+        cut_overrides[house] = float(value)
+
+    update_repo = _str(raw, "update_repo") or DEFAULT_UPDATE_REPO
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", update_repo):
+        raise ConfigError("update_repo must look like owner/name")
+    auto_update = raw.get("auto_update", True)
+    if not isinstance(auto_update, bool):
+        raise ConfigError("auto_update must be true or false")
 
     defaults = Config(client_id=client_id, client_secret=client_secret)
     return Config(
@@ -184,6 +268,9 @@ def parse_config(raw: dict[str, object]) -> Config:
         cut_overrides=cut_overrides,
         min_confidence=_float(raw, "min_confidence", defaults.min_confidence),
         min_profit_copper=_int(raw, "min_profit_copper", defaults.min_profit_copper),
+        auto_update=auto_update,
+        github_token=os.environ.get("AUCTIONWHORE_GITHUB_TOKEN") or _str(raw, "github_token"),
+        update_repo=update_repo,
     )
 
 

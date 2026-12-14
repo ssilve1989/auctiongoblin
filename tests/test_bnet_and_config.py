@@ -96,3 +96,11 @@ def test_config_rejects_impossible_dashboard_port(monkeypatch, port):
 
     with pytest.raises(ConfigError, match="dashboard_port"):
         parse_config({"client_id": "a", "client_secret": "b", "house_ids": [111], "dashboard_port": port})
+
+
+def test_no_command_from_source_creates_the_config_first(tmp_path):
+    from auctionwhore.cli import main
+
+    path = tmp_path / "config.toml"
+    assert main(["--config", str(path)]) == 0
+    assert path.exists()

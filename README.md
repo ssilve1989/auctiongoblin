@@ -4,8 +4,8 @@ Market analysis for the **WoW: Forever** auction house. It treats every item lik
 
 It has two parts:
 
-- **Collector** (`auctionwhore` / `auctionwhore.exe`): every hour it downloads your auction houses' full listings from the Battle.net API, keeps the history and runs the analysis. It then:
-  - serves a **dashboard** at <http://127.0.0.1:8765> with price charts and signals;
+- **Collector app** (`auctionwhore` / `auctionwhore.exe`): a desktop window. Every hour it downloads your auction houses' full listings from the Battle.net API, keeps the history and runs the analysis. It then:
+  - shows the **Market** dashboard with price charts and signals (also at <http://127.0.0.1:8765> in a browser);
   - writes the signals into the addon as `Data.lua`.
 - **Addon** (`AuctionWhore`):
   - Tooltips show the signal and the best hours to buy and sell.
@@ -44,8 +44,22 @@ Research notes: [docs/research/forever-auction-house.md](docs/research/forever-a
 1. Download the latest release: `AuctionWhore-addon.zip` plus `auctionwhore-windows-x64.exe` (or `auctionwhore-macos-arm64`).
 2. Unzip the addon into `World of Warcraft/_forever_/Interface/AddOns/`.
 3. Create a Battle.net API client at <https://develop.battle.net/access/clients>. Any name works, and the redirect URL can be `http://localhost`.
-4. Run the collector once. It creates a config file and prints where it is. Fill in `client_id`, `client_secret` and `house_ids` (run `auctionwhore houses` to see them). Check that `addon_dir` points at the addon folder.
-5. Run the collector again and leave it running. Each time new data arrives it rewrites `Data.lua`; type `/reload` in game to load it.
+4. Double-click the collector. The first time, it opens on **Settings**:
+   - paste the client ID and secret, then press **Load houses from Battle.net** and tick the houses to track;
+   - check that the addon folder points at `_forever_/Interface/AddOns/AuctionWhore` (**Browse...** to pick it);
+   - for updates, paste a GitHub token (see [Updates](#updates)), then **Save**.
+5. Leave the window open; closing it stops collecting. The **Collector** tab shows progress and the log. Each time new data arrives it rewrites `Data.lua`; type `/reload` in game to load it.
+
+On Windows the exe is still a console program so the commands below print in a terminal; double-clicked, it hides its console window. On macOS, Finder opens the binary through Terminal as well as the window.
+
+## Updates
+
+The app checks the latest GitHub release when it starts and every 6 hours. With **Install automatically** on (the default) it downloads the new collector and addon, checks them against GitHub's SHA-256, swaps the executable, refreshes the addon files (keeping `Data.lua`) and restarts itself. It waits for a collection in progress to finish first. With it off, a banner offers **Install and restart**. `auctionwhore update` does the same from a terminal, and `auctionwhore update --check` only reports.
+
+- **Token needed:** the repository is private, so GitHub hides its releases from anonymous requests. Create a fine-grained token at <https://github.com/settings/personal-access-tokens> with access to this repository only and **Contents: read-only**. Paste it in Settings (it's stored in `config.toml`) or set `AUCTIONWHORE_GITHUB_TOKEN`.
+- **Rollback:** the previous executable stays next to the new one as `auctionwhore.exe.old` until the new version starts. To roll back, close the app, delete the exe and rename the `.old` file back.
+- **First time:** 0.3.0 and earlier can't update themselves. Download the first release that has the app once by hand; it updates itself from then on.
+- **Not on source checkouts:** running from source only reports updates; use `git pull`.
 
 Market values need several hours of history before their confidence passes the default 0.4, and about a day before they're solid.
 
@@ -74,10 +88,11 @@ While `auctionwhore` is running, open <http://127.0.0.1:8765>.
 
 | Command | What it does |
 |---|---|
-| `auctionwhore` | First run: creates config. Afterwards: same as `run`. |
+| `auctionwhore` | The packaged app opens its window (same as `auctionwhore gui`). From source it runs headless as before, creating the config on first run. |
+| `auctionwhore update` | Installs the latest release (collector and addon). `--check` only reports. |
 | `auctionwhore probe` | Checks the Battle.net routes and shows what comes back. Run this first. |
 | `auctionwhore houses` | Lists auction house IDs. |
-| `auctionwhore run` | Collects every `poll_minutes` and exports `Data.lua`. |
+| `auctionwhore run` | No window: collects every `poll_minutes`, exports `Data.lua`, serves the dashboard and self-updates if `auto_update` is on. After an update the new version carries on in the same terminal. |
 | `auctionwhore collect` | Collects and exports once. |
 | `auctionwhore deals` | Prints current below-market listings, with item names. |
 | `auctionwhore status` | Shows how much history has been collected. |

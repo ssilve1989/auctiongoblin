@@ -134,7 +134,14 @@ def export(config: Config, store: Store, log: Log, cache: AnalysisCache | None =
     return path
 
 
-def fill_names(client: BnetClient, store: Store, item_ids: list[int], log: Log, limit: int = 150) -> int:
+def fill_names(
+    client: BnetClient,
+    store: Store,
+    item_ids: list[int],
+    log: Log,
+    limit: int = 150,
+    stop: Callable[[], bool] = lambda: False,
+) -> int:
     """Look up names for items we have never looked up, a batch per collection cycle.
 
     Each lookup can take three requests (Forever, Classic, retail namespaces), so this is
@@ -142,6 +149,8 @@ def fill_names(client: BnetClient, store: Store, item_ids: list[int], log: Log, 
     """
     missing = store.missing_names(item_ids)[:limit]
     for item_id in missing:
+        if stop():
+            return 0
         try:
             store.cache_name(item_id, client.item_name(item_id))
         except BnetError as exc:

@@ -45,7 +45,9 @@ jobs:
       - run: uv run pyinstaller --clean --noconfirm auctionwhore.spec
       - name: Smoke-test the executable
         shell: bash
-        run: ${{ matrix.built }} --help
+        run: |
+          ${{ matrix.built }} --help
+          ${{ matrix.built }} gui --self-test
       - name: Rename
         shell: bash
         run: mv "${{ matrix.built }}" "dist/${{ matrix.artifact }}"
@@ -72,6 +74,14 @@ jobs:
     needs: [build, addon]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      # Installed copies update to the newest tag and restart. If the build inside reports
+      # an older version than its tag, they would keep reinstalling it, so refuse to publish.
+      - name: Tag must match the version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$tag\"" pyproject.toml || { echo "pyproject.toml version is not $tag"; exit 1; }
+          grep -qx "__version__ = \"$tag\"" src/auctionwhore/__init__.py || { echo "__init__.py version is not $tag"; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           path: artifacts

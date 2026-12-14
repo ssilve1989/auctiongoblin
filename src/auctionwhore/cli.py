@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
+import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 from . import __version__
+from .app import AppController, echo_to_console, setup_problem
 from .bnet import BnetClient, BnetError
-from .collector import collect_once, export, fetch_house_names, fill_names
+from .collector import collect_once, export, fetch_house_names
 from .config import (
     BLACKWATER_HOUSE_IDS,
     Config,
@@ -22,7 +24,9 @@ from .config import (
 )
 from .listings import parse_auctions
 from .market import AnalysisCache
+from .service import LogBuffer
 from .store import Store
+from .updater import UpdateError, apply_update, fetch_latest, is_newer, plan_update, running_executable
 from .web import start_dashboard
 
 
@@ -133,41 +137,68 @@ def start_dashboard_logged(config: Config, cache: AnalysisCache) -> bool:
     return True
 
 
-def name_priority(cache: AnalysisCache, store: Store, config: Config) -> list[int]:
-    """Item IDs to look up names for: actionable signals first, then by liquidity."""
-    order = {"BUY": 0, "SELL": 1, "HOLD": 2, "FAIR": 3, "AVOID": 4, "NEW": 5}
-    ranked: list[tuple[int, float, int]] = []
-    for house_id in config.house_ids:
-        analysis = cache.get(store, house_id)
-        if analysis:
-            ranked.extend((order[s.action], -s.sold_per_day, s.item_id) for s in analysis.signals.values())
-    ranked.sort()
-    seen: set[int] = set()
-    return [i for _, _, i in ranked if not (i in seen or seen.add(i))]
+def cmd_run(config_path: Path, relaunch_args: list[str]) -> int:
+    """Headless collection: the dashboard, the collector loop and self-updates, no window."""
+    buffer = LogBuffer(echo=echo_to_console)
+    app = AppController(config_path, buffer, relaunch_args)
+    problem = setup_problem(app.config)
+    if problem:
+        print(f"Config problem: {problem}\nConfig file: {config_path}", file=sys.stderr)
+        return 2
+    exiting = threading.Event()
+    app.on_exit = exiting.set
+    # After an update the new version runs in this terminal and this process waits for
+    # it, so the log stays visible and Ctrl+C still stops it.
+    app.detach_relaunch = False
+    try:
+        server = app.start_server(attempts=10)
+        buffer(f"dashboard: {server.url}")
+    except OSError as exc:
+        buffer(f"dashboard not started on port {app.config.dashboard_port}: {exc}")
+    app.start()
+    buffer("Ctrl+C to stop.")
+    try:
+        # Ends when an update has launched the new version, or the loop died.
+        while not exiting.wait(1):
+            if not app.service.running and not app.update.applying:
+                return 1
+    finally:
+        app.close()
+    return wait_for(app.relaunched) if app.relaunched else 0
 
 
-def cmd_run(config: Config, client: BnetClient, store: Store) -> int:
-    log(
-        f"collecting houses {', '.join(map(str, config.house_ids))} "
-        f"every {config.poll_minutes} min. Ctrl+C to stop."
-    )
-    cache = AnalysisCache(config)
-    start_dashboard_logged(config, cache)
-    # Export what we already have right away: installing or updating the addon replaces
-    # Data.lua with the empty placeholder, and the next new data can be an hour off.
-    if store.has_snapshots():
-        try:
-            export(config, store, log, cache)
-        except OSError as exc:
-            log(f"error: {exc}")
+def wait_for(process: subprocess.Popen[bytes]) -> int:
+    """Wait for the updated version. Ctrl+C reaches it too (same console); let it stop."""
     while True:
         try:
-            if collect_once(config, client, store, log):
-                export(config, store, log, cache)
-            fill_names(client, store, name_priority(cache, store, config), log)
-        except (BnetError, OSError) as exc:
-            log(f"error: {exc} (will retry)")
-        time.sleep(config.poll_minutes * 60)
+            return process.wait()
+        except KeyboardInterrupt:
+            continue
+
+
+def cmd_update(config: Config, check_only: bool) -> int:
+    try:
+        release = fetch_latest(config.update_repo, config.github_token)
+    except UpdateError as exc:
+        print(f"update check failed: {exc}", file=sys.stderr)
+        return 1
+    if not is_newer(release):
+        print(f"up to date: {__version__} (latest release {release.tag})")
+        return 0
+    print(f"update available: {__version__} -> {release.tag} {release.url}")
+    if check_only:
+        return 0
+    exe = running_executable()
+    if exe is None:
+        print("running from source: update with git pull instead", file=sys.stderr)
+        return 1
+    try:
+        apply_update(plan_update(release), exe, config.addon_dir, config.github_token, log)
+    except (UpdateError, OSError) as exc:
+        print(f"update failed: {exc}", file=sys.stderr)
+        return 1
+    print("done. Start auctionwhore again to use the new version.")
+    return 0
 
 
 def cmd_dashboard(config: Config) -> int:
@@ -272,7 +303,11 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--house", type=int)
     sub.add_parser("houses", help="list auction houses and their IDs")
     sub.add_parser("collect", help="fetch once, store, and export Data.lua")
-    sub.add_parser("run", help="collect forever on the configured interval (default)")
+    gui = sub.add_parser("gui", help="open the app window (default when run with no command)")
+    gui.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
+    sub.add_parser("run", help="collect forever without a window, updating itself if enabled")
+    update = sub.add_parser("update", help="install the latest GitHub release (collector and addon)")
+    update.add_argument("--check", action="store_true", help="only report whether an update exists")
     sub.add_parser("export", help="re-export Data.lua from stored data")
     deals = sub.add_parser("deals", help="show current below-market listings")
     deals.add_argument("--limit", type=int, default=25)
@@ -289,22 +324,40 @@ def main(argv: list[str] | None = None) -> int:
     config_path: Path = args.config or default_config_path()
     command: str | None = args.command
 
+    passthrough = ["--config", str(args.config)] if args.config else []
+
     if command == "config-path":
         print(config_path)
         return 0
-    if command == "init" or (command is None and not config_path.exists()):
-        code = cmd_init(config_path)
-        if command is None:
-            _pause_if_double_clicked()
-        return code
+    if command is None:
+        # Double-clicking the packaged app opens the window. From source, keep the old
+        # behaviour: create the config on first run, otherwise collect without a window.
+        if running_executable() is not None:
+            command = "gui"
+        elif not config_path.exists():
+            command = "init"
+        else:
+            command = "run"
+    if command == "gui":
+        from .gui import run_gui, self_test  # pywebview loads only when a window is wanted
+
+        if getattr(args, "self_test", False):
+            return self_test()
+        return run_gui(config_path, passthrough)
+    if command == "init":
+        return cmd_init(config_path)
+    if command == "update":
+        try:
+            return cmd_update(load_config(config_path, require_credentials=False), args.check)
+        except ConfigError as exc:
+            print(f"Config problem: {exc}", file=sys.stderr)
+            return 2
 
     try:
         config = load_config(config_path)
     except ConfigError as exc:
         print(f"Config problem: {exc}", file=sys.stderr)
         print(f"Config file: {config_path}", file=sys.stderr)
-        if command is None:
-            _pause_if_double_clicked()
         return 2
 
     client = BnetClient(config.client_id, config.client_secret, config.region)
@@ -330,26 +383,20 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_backtest(config, store)
             case "dashboard":
                 return cmd_dashboard(config)
+            case "run":
+                store.close()  # the collector thread opens its own connection
+                return cmd_run(config_path, [*passthrough, "run"])
             case _:
-                return cmd_run(config, client, store)
+                raise AssertionError(f"unhandled command {command}")
     except KeyboardInterrupt:
         log("stopped")
         return 0
     except (BnetError, ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
-        if command is None:
-            _pause_if_double_clicked()
         return 1
     finally:
         store.close()
         client.close()
-
-
-def _pause_if_double_clicked() -> None:
-    """Keep the console window open when the exe was launched from Explorer/Finder."""
-    if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
-        with contextlib.suppress(EOFError):
-            input("Press Enter to close...")
 
 
 if __name__ == "__main__":

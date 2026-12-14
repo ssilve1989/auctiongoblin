@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AuctionWhore Market</title>
+<title>AuctionWhore</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23f2c14e'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -55,16 +55,60 @@
   .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 4px; }
   .empty { color: var(--muted); padding: 40px; text-align: center; }
   a { color: var(--fair); }
+  nav.tabs { display: flex; gap: 2px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  nav.tabs button { background: none; border: 0; color: var(--muted); padding: 5px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
+  nav.tabs button.on { background: var(--line); color: var(--text); }
+  .grow { flex: 1; }
+  button.btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  button.btn:hover:not(:disabled) { border-color: var(--muted); }
+  button.btn:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--gold); color: #111; border-color: var(--gold); font-weight: 600; }
+  #updateBanner { display: none; gap: 8px; align-items: center; padding: 4px 4px 4px 12px; border-radius: 8px; background: #2b2615; border: 1px solid #5c4d1f; }
+  #updateBanner.show { display: flex; }
+  .page { padding: 16px 20px; max-width: 1100px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  .panel h2 { font-size: 13px; margin: 0 0 10px; font-weight: 600; }
+  .panel p.help { color: var(--muted); margin: -4px 0 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .stat .l { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .stat .n { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+  .dot.idle { background: var(--buy); } .dot.collecting { background: var(--gold); } .dot.stopping { background: var(--hold); }
+  #log { background: #0b0c0f; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; height: calc(100vh - 330px); min-height: 200px; overflow: auto; font: 12px/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace; white-space: pre-wrap; margin: 0; }
+  .form { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px 14px; align-items: center; }
+  .form label { color: var(--muted); }
+  .form select { max-width: 220px; }
+  .form input[type=text], .form input[type=password], .form input[type=number] { width: 100%; max-width: 520px; }
+  .houses { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; margin-top: 10px; }
+  .houses label { display: flex; gap: 8px; align-items: center; color: var(--text); padding: 3px 0; }
+  .houses .addon { margin-left: auto; color: var(--muted); font-size: 11px; display: flex; gap: 4px; align-items: center; }
+  .notice { padding: 10px 12px; border-radius: 6px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--panel2); }
+  .notice.err { border-color: #6b2c27; background: #2a1715; color: #f0b4ad; }
+  .notice.ok { border-color: #1f5c3d; background: #12261b; color: #9fe0bd; }
+  .savebar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); display: flex; gap: 10px; align-items: center; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header>
-  <h1>AuctionWhore Market</h1>
-  <select id="house"></select>
-  <span class="meta" id="span"></span>
-  <span class="pill" id="backtest" title="Replays the BUY rule on past data: did the typical price over the next 3 days beat the buy price after the AH cut?"></span>
+  <h1>AuctionWhore</h1>
+  <nav class="tabs" id="tabs" hidden>
+    <button data-tab="market" class="on">Market</button>
+    <button data-tab="collector">Collector</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <span class="row" id="marketHeader">
+    <select id="house"></select>
+    <span class="meta" id="span"></span>
+    <span class="pill" id="backtest" title="Replays the BUY rule on past data: did the typical price over the next 3 days beat the buy price after the AH cut?"></span>
+  </span>
+  <span class="grow"></span>
+  <span id="collectorPill" class="pill" hidden></span>
+  <span id="updateBanner"><span id="updateText"></span><button class="btn primary" id="updateBtn">Install and restart</button></span>
 </header>
-<main>
+<main id="view-market">
   <section>
     <div class="cards" id="cards"></div>
     <div class="toolbar">
@@ -78,6 +122,77 @@
   </section>
   <aside id="detail"><div class="empty">Select an item to see its chart.</div></aside>
 </main>
+
+<div id="view-collector" class="page" hidden>
+  <div class="notice err" id="collectorProblem" hidden></div>
+  <div class="stats">
+    <div class="stat"><div class="l">Collector</div><div class="n" id="cState">-</div></div>
+    <div class="stat"><div class="l">Last check</div><div class="n" id="cLast">-</div></div>
+    <div class="stat"><div class="l">New data</div><div class="n" id="cData">-</div></div>
+    <div class="stat"><div class="l">Next check</div><div class="n" id="cNext">-</div></div>
+  </div>
+  <div class="row" style="margin-bottom:12px">
+    <button class="btn primary" id="cStart">Start</button>
+    <button class="btn" id="cStop">Stop</button>
+    <button class="btn" id="cNow">Check now</button>
+    <span class="grow"></span>
+    <button class="btn" id="cBrowser">Open dashboard in browser</button>
+    <button class="btn" id="cConfig">Open config folder</button>
+  </div>
+  <div class="notice err" id="cError" hidden></div>
+  <pre id="log"></pre>
+</div>
+
+<div id="view-settings" class="page" hidden>
+  <div class="notice" id="setupNotice" hidden></div>
+  <div class="panel">
+    <h2>Battle.net API</h2>
+    <p class="help">Create a client at <a href="https://develop.battle.net/access/clients" target="_blank">develop.battle.net</a> (any name; redirect URL <code>http://localhost</code>) and paste its ID and secret.</p>
+    <div class="form">
+      <label for="sClientId">Client ID</label><input type="text" id="sClientId" autocomplete="off" spellcheck="false">
+      <label for="sSecret">Client secret</label><div class="row"><input type="password" id="sSecret" autocomplete="off" spellcheck="false" style="max-width:420px;flex:1"><button class="btn" data-reveal="sSecret">Show</button></div>
+      <label for="sRegion">Region</label><select id="sRegion"></select>
+      <label for="sRuleset">Ruleset</label><select id="sRuleset"><option value="1">1 - PvP</option><option value="2">2 - Normal</option><option value="3">3 - RP</option><option value="15">15 - RP-PvP</option></select>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Auction houses</h2>
+    <p class="help">Tick the houses to track. "Addon" limits which houses go into Data.lua (none ticked means all tracked houses); fewer makes logging in faster.</p>
+    <div class="row"><button class="btn" id="sLoadHouses">Load houses from Battle.net</button><span class="meta" id="sHousesMsg"></span></div>
+    <div class="houses" id="sHouses"></div>
+  </div>
+  <div class="panel">
+    <h2>Addon</h2>
+    <p class="help">The AuctionWhore folder inside <code>_forever_/Interface/AddOns</code>. Data.lua is written here and updates refresh the addon files.</p>
+    <div class="form">
+      <label for="sAddonDir">Addon folder</label><div class="row"><input type="text" id="sAddonDir" spellcheck="false" style="max-width:520px;flex:1"><button class="btn" id="sBrowse">Browse...</button></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Collection and signals</h2>
+    <div class="form">
+      <label for="sPoll">Check every (minutes)</label><input type="number" id="sPoll" min="5" step="1" style="max-width:120px">
+      <label for="sMinProfit">Min profit per purchase (gold)</label><input type="number" id="sMinProfit" min="0" step="0.01" style="max-width:120px">
+      <label for="sMinConf">Min confidence (0-1)</label><input type="number" id="sMinConf" min="0" max="1" step="0.05" style="max-width:120px">
+      <label for="sPort">Dashboard port</label><input type="number" id="sPort" min="1" max="65535" step="1" style="max-width:120px">
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Updates</h2>
+    <p class="help">Checks the latest GitHub release every 6 hours. The repository is private, so a GitHub token that can read it is needed (a fine-grained token with Contents: read-only on this repository).</p>
+    <div class="form">
+      <label for="sAutoUpdate">Install automatically</label><label style="color:var(--text)"><input type="checkbox" id="sAutoUpdate"> Install new versions and restart on their own</label>
+      <label for="sToken">GitHub token</label><div class="row"><input type="password" id="sToken" autocomplete="off" spellcheck="false" style="max-width:420px;flex:1"><button class="btn" data-reveal="sToken">Show</button></div>
+      <label>Status</label><div class="row"><span id="sUpdateStatus" class="meta"></span><button class="btn" id="sCheckUpdate">Check now</button></div>
+    </div>
+  </div>
+  <div class="savebar">
+    <button class="btn primary" id="sSave">Save</button>
+    <span id="sSaveMsg" class="meta"></span>
+    <span class="grow"></span>
+    <span class="meta" id="sConfigPath"></span>
+  </div>
+</div>
 <script>
 "use strict";
 const ACTIONS = ["BUY", "SELL", "HOLD", "AVOID", "FAIR", "NEW"];
@@ -144,6 +259,12 @@ async function getJSON(url) {
 
 async function loadHouses() {
   const houses = await getJSON("/api/houses");
+  if (!houses.length) {
+    $("house").innerHTML = "";
+    state.house = null;
+    $("rows").innerHTML = `<tr><td class="empty" colspan="${COLUMNS.length}">No auction houses tracked yet.${window.pywebview ? " Pick some in Settings." : " Add house_ids to the config."}</td></tr>`;
+    return;
+  }
   $("house").innerHTML = houses.map((h) =>
     `<option value="${h.id}">${esc(h.name)} (${h.id})${h.blackwater ? " - Blackwater" : ""}</option>`).join("");
   const saved = Number(localStorage.getItem("aw.house"));
@@ -329,6 +450,199 @@ function hourChart(profile) {
     <text x="${P.l - 4}" y="${y(hi) + 8}" text-anchor="end">+${((hi - 1) * 100).toFixed(0)}%</text>
     <text x="${P.l - 4}" y="${y(lo)}" text-anchor="end">${((lo - 1) * 100).toFixed(0)}%</text>${bars}${labels}</svg>`;
 }
+
+/* ---- app window: Collector and Settings tabs, via the pywebview bridge ---- */
+
+const app = { api: null, tab: "market", logSeq: 0, settings: null, houses: null, status: null };
+
+function showTab(tab) {
+  app.tab = tab;
+  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const name of ["market", "collector", "settings"]) $("view-" + name).hidden = name !== tab;
+  $("marketHeader").hidden = tab !== "market";
+  if (tab === "settings") loadSettings();
+  if (tab === "market") loadHouses();
+}
+
+function when(ts) {
+  if (!ts) return "-";
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function untilText(ts) {
+  if (!ts) return "-";
+  const m = Math.max(0, Math.round((ts * 1000 - Date.now()) / 60000));
+  return m < 1 ? "now" : `in ${m} min`;
+}
+
+function updateText(u) {
+  if (u.applying) return "Installing update...";
+  if (u.checking) return "Checking...";
+  if (u.error) return u.error;
+  if (u.available) return `Version ${u.latest} is available (you have ${u.current}).`;
+  if (u.latest) return `Up to date (${u.current}; latest release ${u.latest}, checked ${when(u.checked_at)}).`;
+  return `Version ${u.current}. Not checked yet.`;
+}
+
+async function pollStatus() {
+  if (!app.api) return;
+  let s;
+  try { s = await app.api.status(app.logSeq); } catch (e) { return; }
+  app.status = s;
+  const labels = { stopped: "Stopped", idle: "Waiting", collecting: "Collecting", stopping: "Stopping" };
+  $("cState").innerHTML = `<span class="dot ${s.state}"></span>${labels[s.state]}`;
+  $("cLast").textContent = when(s.lastRunAt);
+  $("cData").textContent = when(s.lastDataAt);
+  $("cNext").textContent = s.state === "idle" ? untilText(s.nextRunAt) : "-";
+  $("cStart").disabled = s.state !== "stopped";
+  $("cStop").disabled = s.state === "stopped" || s.state === "stopping";
+  $("cError").hidden = !s.lastError;
+  $("cError").textContent = s.lastError ? "Last error: " + s.lastError : "";
+  $("collectorProblem").hidden = !s.problem;
+  $("collectorProblem").textContent = s.problem ? s.problem + " Open Settings to finish setup." : "";
+  const pill = $("collectorPill");
+  pill.hidden = false;
+  pill.innerHTML = `<span class="dot ${s.state}"></span>${labels[s.state]}` + (s.state === "idle" ? ` <span class="meta">next ${untilText(s.nextRunAt)}</span>` : "");
+  if (s.log.length) {
+    const log = $("log"), atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent += s.log.map((e) => e[1]).join("\n") + "\n";
+    app.logSeq = s.log[s.log.length - 1][0];
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  const u = s.update;
+  $("updateBanner").classList.toggle("show", !!(u.available || u.applying));
+  $("updateText").textContent = u.applying ? "Installing update..." : `Version ${u.latest} available`;
+  $("updateBtn").hidden = !u.frozen || u.applying;
+  if (!u.frozen && u.available) $("updateText").textContent += " (running from source: git pull)";
+  $("sUpdateStatus").textContent = updateText(u);
+  if (s.url && !location.href.startsWith(s.url)) location.href = s.url;  // port changed
+}
+
+function houseRows() {
+  const st = app.settings;
+  const known = new Map((app.houses || []).map((h) => [h.id, h]));
+  for (const id of [...st.house_ids, ...st.addon_house_ids]) if (!known.has(id)) known.set(id, { id, name: `House ${id}`, blackwater: false });
+  const list = [...known.values()].sort((a, b) => a.id - b.id);
+  if (!list.length) { $("sHouses").innerHTML = '<span class="meta">Enter your Battle.net details above, then load the houses.</span>'; return; }
+  $("sHouses").innerHTML = list.map((h) => `<label><input type="checkbox" class="track" value="${h.id}" ${st.house_ids.includes(h.id) ? "checked" : ""}>
+    ${esc(h.name)} <span class="meta">${h.id}${h.blackwater ? ", Blackwater 15%" : ""}</span>
+    <span class="addon"><input type="checkbox" class="addonHouse" value="${h.id}" ${st.addon_house_ids.includes(h.id) ? "checked" : ""}>Addon</span></label>`).join("");
+}
+
+async function loadSettings() {
+  if (!app.api) return;
+  const st = await app.api.settings();
+  app.settings = st;
+  $("sClientId").value = st.client_id;
+  $("sSecret").value = st.client_secret;
+  $("sRegion").innerHTML = st.regions.map((r) => `<option>${r}</option>`).join("");
+  $("sRegion").value = st.region;
+  $("sRuleset").value = String(st.ruleset_id);
+  $("sAddonDir").value = st.addon_dir;
+  $("sPoll").value = st.poll_minutes;
+  $("sMinProfit").value = st.min_profit_copper / 10000;
+  $("sMinConf").value = st.min_confidence;
+  $("sPort").value = st.dashboard_port;
+  $("sAutoUpdate").checked = st.auto_update;
+  $("sToken").value = st.github_token;
+  $("sConfigPath").textContent = st.config_path;
+  $("setupNotice").hidden = !st.problem;
+  $("setupNotice").textContent = st.problem ? "Setup: " + st.problem : "";
+  houseRows();
+}
+
+function readSettings() {
+  const checked = (cls) => [...document.querySelectorAll(`#sHouses input.${cls}:checked`)].map((i) => Number(i.value));
+  const tracked = checked("track");
+  return {
+    client_id: $("sClientId").value.trim(),
+    client_secret: $("sSecret").value.trim(),
+    region: $("sRegion").value,
+    ruleset_id: Number($("sRuleset").value),
+    house_ids: tracked,
+    addon_house_ids: checked("addonHouse").filter((id) => tracked.includes(id)),
+    addon_dir: $("sAddonDir").value.trim(),
+    poll_minutes: Math.round(Number($("sPoll").value)),
+    min_profit_copper: Math.round(Number($("sMinProfit").value) * 10000),
+    min_confidence: Number($("sMinConf").value),
+    dashboard_port: Math.round(Number($("sPort").value)),
+    auto_update: $("sAutoUpdate").checked,
+    github_token: $("sToken").value.trim(),
+  };
+}
+
+function setMsg(id, text, kind) {
+  $(id).textContent = text;
+  $(id).style.color = kind === "err" ? "var(--sell)" : kind === "ok" ? "var(--buy)" : "";
+}
+
+function initApp(api) {
+  app.api = api;
+  // Other sites open in the system browser: the window keeps only this page.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (a && new URL(a.href, location.href).origin !== location.origin) { e.preventDefault(); api.open_url(a.href); }
+  }, true);
+  $("tabs").hidden = false;
+  for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => showTab(b.dataset.tab);
+  for (const b of document.querySelectorAll("[data-reveal]")) {
+    b.onclick = () => { const i = $(b.dataset.reveal); const hide = i.type === "text"; i.type = hide ? "password" : "text"; b.textContent = hide ? "Show" : "Hide"; };
+  }
+  $("cStart").onclick = async () => { const r = await api.start(); if (!r.ok) showTab("settings"); pollStatus(); };
+  $("cStop").onclick = async () => { $("cStop").disabled = true; await api.stop(); pollStatus(); };
+  $("cNow").onclick = async () => { await api.collect_now(); pollStatus(); };
+  $("cBrowser").onclick = () => api.open_in_browser();
+  $("cConfig").onclick = () => api.open_config_folder();
+  $("updateBtn").onclick = async () => {
+    $("updateBtn").disabled = true;
+    const r = await api.install_update();
+    $("updateBtn").disabled = false;
+    if (!r.ok) $("updateText").textContent = r.error;
+  };
+  $("sCheckUpdate").onclick = async () => {
+    $("sCheckUpdate").disabled = true;
+    // Save first so a freshly pasted token is used.
+    if (app.settings && $("sToken").value.trim() !== app.settings.github_token) await saveSettings();
+    $("sUpdateStatus").textContent = updateText(await api.check_update());
+    $("sCheckUpdate").disabled = false;
+  };
+  $("sBrowse").onclick = async () => { const dir = await api.browse_addon_dir(); if (dir) $("sAddonDir").value = dir; };
+  $("sLoadHouses").onclick = async () => {
+    const v = readSettings();
+    app.settings = { ...app.settings, house_ids: v.house_ids, addon_house_ids: v.addon_house_ids };
+    setMsg("sHousesMsg", "Loading...");
+    const r = await api.list_houses(v.client_id, v.client_secret, v.region, v.ruleset_id);
+    if (!r.ok) { setMsg("sHousesMsg", r.error, "err"); return; }
+    app.houses = r.houses;
+    setMsg("sHousesMsg", `Connected. ${r.houses.length} houses.`, "ok");
+    houseRows();
+  };
+  $("sSave").onclick = saveSettings;
+  pollStatus();
+  setInterval(pollStatus, 2000);
+  api.settings().then((st) => { if (st.problem) showTab("settings"); });
+}
+
+async function saveSettings() {
+  $("sSave").disabled = true;
+  setMsg("sSaveMsg", "Saving...");
+  try {
+    const r = await app.api.save_settings(readSettings());
+    if (!r.ok) { setMsg("sSaveMsg", r.error, "err"); return; }
+    // The dashboard moved to a new port: go there before calling the app again, since
+    // it only answers its own page.
+    if (r.url) { location.href = r.url; return; }
+    setMsg("sSaveMsg", r.error ? "Saved. " + r.error : "Saved.", r.error ? "err" : "ok");
+    await loadSettings();
+  } catch (e) {
+    setMsg("sSaveMsg", "Could not save: " + (e && e.message ? e.message : e), "err");
+  } finally {
+    $("sSave").disabled = false;
+  }
+}
+
+if (window.pywebview && window.pywebview.api) initApp(window.pywebview.api);
+else window.addEventListener("pywebviewready", () => initApp(window.pywebview.api));
 
 $("house").onchange = () => { state.house = Number($("house").value); localStorage.setItem("aw.house", state.house); state.selected = null; loadAnalysis(); };
 $("search").oninput = (e) => { state.search = e.target.value; renderTable(); };

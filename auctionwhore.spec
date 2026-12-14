@@ -1,4 +1,4 @@
-# PyInstaller spec: one-file console executable for the collector.
+# PyInstaller spec: one-file executable for the collector app (window + CLI).
 
 
 a = Analysis(
@@ -14,7 +14,10 @@ exe = EXE(
     a.binaries,
     a.datas,
     name="auctionwhore",
+    # Still a console program, so CLI commands print in a terminal. Double-clicked, the
+    # console window it gets is hidden at once; a terminal's console is left alone.
     console=True,
+    hide_console="hide-early",
     upx=False,
     target_arch=None,
 )

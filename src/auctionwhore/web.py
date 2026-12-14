@@ -23,6 +23,19 @@ class Dashboard:
         self.store = Store(config.db_path, shared=True)
         self.lock = threading.Lock()  # one query at a time on the shared connection
 
+    def set_config(self, config: Config, cache: AnalysisCache) -> None:
+        """Apply saved settings without restarting; reopens the database if it moved."""
+        with self.lock:
+            if config.db_path != self.store.path:
+                self.store.close()
+                self.store = Store(config.db_path, shared=True)
+            self.config = config
+            self.cache = cache
+
+    def close(self) -> None:
+        with self.lock:
+            self.store.close()
+
     def houses(self) -> list[dict[str, object]]:
         with self.lock:
             return [
@@ -37,6 +50,7 @@ class Dashboard:
 
     def analysis(self, house_id: int) -> dict[str, object] | None:
         with self.lock:
+            config = self.config
             analysis = self.cache.get(self.store, house_id)
             if analysis is None:
                 return None
@@ -53,8 +67,8 @@ class Dashboard:
             "lastTs": analysis.last_ts,
             "historyDays": round(analysis.history_days, 1),
             "computedAt": analysis.computed_at,
-            "cut": self.config.ah_cut(house_id),
-            "minProfit": self.config.min_profit_copper,
+            "cut": config.ah_cut(house_id),
+            "minProfit": config.min_profit_copper,
             "backtest": {
                 "signals": bt.signals,
                 "hits": bt.hits,
@@ -136,9 +150,31 @@ def _int(query: dict[str, str], key: str) -> int:
         raise ValueError(f"query parameter {key} must be an integer") from exc
 
 
-def start_dashboard(config: Config, cache: AnalysisCache) -> ThreadingHTTPServer:
-    """Serve in a background thread; returns the server so callers can shut it down."""
-    server = ThreadingHTTPServer(("127.0.0.1", config.dashboard_port), make_handler(Dashboard(config, cache)))
-    thread = threading.Thread(target=server.serve_forever, name="dashboard", daemon=True)
-    thread.start()
-    return server
+class DashboardServer:
+    """The HTTP server and its Dashboard, served from a background thread."""
+
+    def __init__(self, dashboard: Dashboard, port: int) -> None:
+        self.dashboard = dashboard
+        self.port = port
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(dashboard))
+        self.thread = threading.Thread(target=self.httpd.serve_forever, name="dashboard", daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/"
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.dashboard.close()
+
+
+def start_dashboard(config: Config, cache: AnalysisCache) -> DashboardServer:
+    """Serve in a background thread. Raises OSError if the port is taken."""
+    dashboard = Dashboard(config, cache)
+    try:
+        return DashboardServer(dashboard, config.dashboard_port)
+    except OSError:
+        dashboard.close()
+        raise
