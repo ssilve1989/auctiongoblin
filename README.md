@@ -82,6 +82,7 @@ While `auctionwhore` is running, open <http://127.0.0.1:8765>.
   - Click a row to load its listings. The panel below shows the item's market data and the most you should pay. **Buy** is enabled only when the real purchase clears your minimum profit; commodities need Buy, then Confirm.
 - **Market window** (`/aw market`, or the Market button on the sniper):
   - **Signals:** BUY / SELL / HOLD lists with cheapest, normal, % vs normal, trend and target price. At the auction house, click a row to load it in the sniper.
+  - **Sorting:** click a column header to sort either tab by it, again to reverse, and a third time to go back to the default order. The choice is saved per tab.
   - **My items:** reads your bags and, at the auction house, your own auctions. For each item it says what to do: *sell now*, *hold*, *relist at the lowest price* (you were undercut), *cancel and relist later* (listed under normal while prices are depressed), or *underpriced, relist higher*. It also shows what you paid for anything bought through the sniper.
 - Slash commands: `/aw` (status), `/aw market`, `/aw house <id>`, `/aw minprofit 1g`, `/aw margin 15`, `/aw conf 40`, `/aw vendor on|off`.
 
@@ -114,6 +115,12 @@ mise run build         # dist/auctionwhore(.exe) via PyInstaller (builds for the
 mise run addon-zip     # dist/AuctionWhore-addon.zip
 mise run install-addon # copy the addon into your local Forever AddOns folder (keeps Data.lua)
 mise run collector -- probe
+```
+
+On Windows the addon installer also runs without mise or Python, and removes files the repo no longer has (`Data.lua` is always kept). It finds the WoW folder itself; pass `-WowPath` if yours is somewhere unusual:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-addon.ps1 [-WowPath "D:\Games\World of Warcraft"]
 ```
 
 CI (`.github/workflows/release.yml`) tests every push on Linux. The Windows and macOS executables and the addon zip are built only when you push a `v*` tag (then attached to a GitHub Release) or run the workflow by hand (`gh workflow run build`), because macOS and Windows runners cost extra plan minutes.

@@ -35,3 +35,4 @@ run = "uv run python scripts/zip_addon.py"
 [tasks.install-addon]
 description = "Copy the addon into the local WoW Forever AddOns folder"
 run = "uv run python scripts/install_addon.py"
+run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-addon.ps1"

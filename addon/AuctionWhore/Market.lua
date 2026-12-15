@@ -4,6 +4,7 @@
 --                target prices. Click a BUY row at the auction house to load it in the sniper.
 --  My items tab  what's in your bags and on the auction house, with a verdict for each:
 --                sell now, hold, relist, or cancel. Auction data refreshes while the AH is open.
+--  Both tabs sort by any column: click its header (again to reverse, a third time for default).
 local _, ns = ...
 
 local ROW_COUNT = 18
@@ -21,23 +22,6 @@ local owned = {}         -- itemID -> { count = n in bags }
 local auctions = {}      -- itemID -> { count = units listed, unit = your lowest unit price }
 local auctionsKnown = false -- only true while the AH is open and owned auctions were read
 local auctionsUnresolved = false -- some auction's item data wasn't cached yet
-
-local SIGNAL_COLUMNS = {
-  { key = "name", title = "Item", x = 28, width = 190, justify = "LEFT" },
-  { key = "action", title = "Signal", x = 222, width = 50, justify = "LEFT" },
-  { key = "now", title = "Cheapest", x = 276, width = 86, justify = "RIGHT" },
-  { key = "fair", title = "Normal", x = 366, width = 86, justify = "RIGHT" },
-  { key = "vs", title = "vs normal", x = 456, width = 64, justify = "RIGHT" },
-  { key = "trend", title = "Trend/day", x = 524, width = 60, justify = "RIGHT" },
-  { key = "target", title = "Target", x = 588, width = 96, justify = "RIGHT" },
-}
-local MINE_COLUMNS = {
-  { key = "name", title = "Item", x = 28, width = 170, justify = "LEFT" },
-  { key = "action", title = "Signal", x = 202, width = 46, justify = "LEFT" },
-  { key = "held", title = "Have", x = 252, width = 52, justify = "RIGHT" },
-  { key = "price", title = "Price", x = 308, width = 86, justify = "RIGHT" },
-  { key = "verdict", title = "What to do", x = 402, width = 280, justify = "LEFT" },
-}
 
 local function itemName(itemID)
   local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
@@ -57,6 +41,83 @@ end
 local function percent(value)
   local color = value > 0.5 and "|cff3fbf7f" or (value < -0.5 and "|cffe0655a" or "|cffffffff")
   return string.format("%s%+.0f%%|r", color, value)
+end
+
+-- Columns. `value` gives the sort key for an entry (nil sorts last); `text` columns sort A-Z
+-- first, numbers biggest first.
+local ACTION_ORDER = { BUY = 1, SELL = 2, HOLD = 3 }
+local function sortName(e)
+  return string.lower(itemName(e.itemID))
+end
+local function sortAction(e)
+  return e.signal and ACTION_ORDER[e.signal.action]
+end
+
+local SIGNAL_COLUMNS = {
+  { key = "name", title = "Item", x = 28, width = 190, justify = "LEFT", text = true, value = sortName },
+  { key = "action", title = "Signal", x = 222, width = 50, justify = "LEFT", text = true, value = sortAction },
+  { key = "now", title = "Cheapest", x = 276, width = 86, justify = "RIGHT",
+    value = function(e) return e.signal.minBuyout end },
+  { key = "fair", title = "Normal", x = 366, width = 86, justify = "RIGHT",
+    value = function(e) return e.signal.fair end },
+  { key = "vs", title = "vs normal", x = 456, width = 64, justify = "RIGHT",
+    value = function(e) return e.vs end },
+  { key = "trend", title = "Trend/day", x = 524, width = 60, justify = "RIGHT",
+    value = function(e) return e.signal.trendPctDay end },
+  { key = "target", title = "Target", x = 588, width = 96, justify = "RIGHT",
+    value = function(e) return e.target end },
+}
+local MINE_COLUMNS = {
+  { key = "name", title = "Item", x = 28, width = 170, justify = "LEFT", text = true, value = sortName },
+  { key = "action", title = "Signal", x = 202, width = 46, justify = "LEFT", text = true, value = sortAction },
+  { key = "held", title = "Have", x = 252, width = 52, justify = "RIGHT",
+    value = function(e) return e.held + e.listed end },
+  { key = "price", title = "Price", x = 308, width = 86, justify = "RIGHT",
+    value = function(e) return e.price end },
+  { key = "verdict", title = "What to do", x = 402, width = 280, justify = "LEFT", text = true,
+    value = function(e) return e.verdict end },
+}
+
+-- Per tab: { key = column key, desc = bool }, or nil for the default ranking.
+local function sortState()
+  ns.db.marketSort = ns.db.marketSort or {}
+  return ns.db.marketSort
+end
+
+local function findColumn(list, key)
+  for _, column in ipairs(list) do
+    if column.key == key then
+      return column
+    end
+  end
+end
+
+-- Sorts entries by the tab's chosen column; returns false when the default ranking applies.
+local function sortByColumn(list)
+  local state = sortState()[tab]
+  local column = state and findColumn(list, state.key)
+  if not column then
+    return false
+  end
+  local keys = {}
+  for _, e in ipairs(entries) do
+    keys[e] = column.value(e)
+  end
+  local desc = state.desc
+  table.sort(entries, function(a, b)
+    local x, y = keys[a], keys[b]
+    if x == nil or y == nil or x == y then
+      if (x == nil) ~= (y == nil) then
+        return y == nil -- missing values last, whichever direction
+      end
+      return a.itemID < b.itemID
+    end
+    if desc then
+      return x > y
+    end
+    return x < y
+  end)
+  return true
 end
 
 -- Data gathering ---------------------------------------------------------------------------
@@ -96,7 +157,6 @@ local function readOwnedAuctions()
   wipe(auctions)
   auctionsKnown = true
   auctionsUnresolved = false
-  local status = Enum and Enum.ItemCommodityStatus
   for i = 1, AH.GetNumOwnedAuctions() do
     local info = AH.GetOwnedAuctionInfo(i)
     -- status 0 = active; sold auctions waiting in the mailbox are skipped.
@@ -104,17 +164,14 @@ local function readOwnedAuctions()
       local itemID = info.itemKey.itemID
       local quantity = math.max(1, info.quantity or 1)
       -- Commodity auctions report a unit price, item auctions the whole stack's buyout.
-      -- The status is Unknown until the item's data is cached: guessing would divide a
-      -- unit price by the quantity again, so skip it and re-read once the data arrives.
-      local kind = AH.GetItemCommodityStatus and AH.GetItemCommodityStatus(itemID)
-      local isCommodity = status and kind == status.Commodity
-      local isItem = status and kind == status.Item
-      if not status or (not isCommodity and not isItem) then
+      -- GetItemCommodityStatus only takes a bag ItemLocation, so ask the item key instead.
+      -- Its info is nil until cached (ITEM_KEY_ITEM_INFO_RECEIVED follows): guessing would
+      -- divide a unit price by the quantity again, so skip it and re-read once it arrives.
+      local keyInfo = AH.GetItemKeyInfo and AH.GetItemKeyInfo(info.itemKey)
+      if not keyInfo or keyInfo.isCommodity == nil then
         auctionsUnresolved = true
-        if C_Item and C_Item.RequestLoadItemDataByID then
-          C_Item.RequestLoadItemDataByID(itemID)
-        end
       else
+        local isCommodity = keyInfo.isCommodity
         local unit = isCommodity and info.buyoutAmount or math.floor(info.buyoutAmount / quantity)
         local entry = auctions[itemID] or { count = 0 }
         entry.count = entry.count + quantity
@@ -143,9 +200,11 @@ local function buildSignals()
       }
     end
   end
-  table.sort(entries, function(a, b)
-    return a.score > b.score
-  end)
+  if not sortByColumn(SIGNAL_COLUMNS) then
+    table.sort(entries, function(a, b)
+      return a.score > b.score
+    end)
+  end
 end
 
 local function buildMine()
@@ -180,12 +239,14 @@ local function buildMine()
       }
     end
   end
-  table.sort(entries, function(a, b)
-    if (a.urgent and true or false) ~= (b.urgent and true or false) then
-      return a.urgent and true or false
-    end
-    return (a.price or 0) * (a.held + a.listed) > (b.price or 0) * (b.held + b.listed)
-  end)
+  if not sortByColumn(MINE_COLUMNS) then
+    table.sort(entries, function(a, b)
+      if (a.urgent and true or false) ~= (b.urgent and true or false) then
+        return a.urgent and true or false
+      end
+      return (a.price or 0) * (a.held + a.listed) > (b.price or 0) * (b.held + b.listed)
+    end)
+  end
 end
 
 -- Rendering ----------------------------------------------------------------------------------
@@ -213,14 +274,24 @@ local function layoutRows()
       cell:Show()
     end
   end
+  local state = sortState()[tab]
   for i, header in ipairs(frame.headers) do
     local column = columns()[i]
+    header.column = column
     if column then
       header:ClearAllPoints()
-      header:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + column.x, -LIST_TOP + 18)
+      header:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + column.x, -LIST_TOP + 20)
       header:SetWidth(column.width)
-      header:SetJustifyH(column.justify)
-      header:SetText(column.title)
+      header.label:SetJustifyH(column.justify)
+      local title = column.title
+      if state and state.key == column.key then
+        local arrow = state.desc and "|TInterface\\Buttons\\Arrow-Down-Up:12:12|t"
+          or "|TInterface\\Buttons\\Arrow-Up-Up:12:12|t"
+        -- arrow on the inside edge, so right-aligned titles stay lined up with their numbers
+        title = column.justify == "RIGHT" and (arrow .. "|cffffffff" .. title .. "|r")
+          or ("|cffffffff" .. title .. "|r" .. arrow)
+      end
+      header.label:SetText(title)
       header:Show()
     else
       header:Hide()
@@ -414,9 +485,41 @@ local function createFrame()
     frame.filters[#frame.filters + 1] = b
   end
 
+  -- Click a header to sort by it; click again to reverse, a third time for the default ranking.
   frame.headers = {}
   for i = 1, math.max(#SIGNAL_COLUMNS, #MINE_COLUMNS) do
-    frame.headers[i] = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    local header = CreateFrame("Button", nil, frame)
+    header:SetHeight(16)
+    header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    header.label:SetAllPoints()
+    header.label:SetWordWrap(false)
+    header:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    header:SetScript("OnClick", function(self)
+      local column = self.column
+      if not column then
+        return
+      end
+      local sorts = sortState()
+      local current = sorts[tab]
+      local firstDesc = not column.text
+      if not current or current.key ~= column.key then
+        sorts[tab] = { key = column.key, desc = firstDesc }
+      elseif current.desc == firstDesc then
+        current.desc = not firstDesc
+      else
+        sorts[tab] = nil
+      end
+      refresh()
+    end)
+    header:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText("Click to sort; again to reverse; a third time for the default order.", 1, 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    header:SetScript("OnLeave", function()
+      GameTooltip:Hide()
+    end)
+    frame.headers[i] = header
   end
   for i = 1, ROW_COUNT do
     rows[i] = createRow(i)
@@ -446,6 +549,7 @@ events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 events:RegisterEvent("BAG_UPDATE_DELAYED")
 events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+events:RegisterEvent("ITEM_KEY_ITEM_INFO_RECEIVED")
 events:SetScript("OnEvent", function(_, event)
   if event == "AUCTION_HOUSE_SHOW" then
     if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
@@ -463,7 +567,7 @@ events:SetScript("OnEvent", function(_, event)
     if frame and frame:IsShown() and tab == "mine" then
       refresh()
     end
-  elseif event == "GET_ITEM_INFO_RECEIVED" then
+  elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
     if auctionsUnresolved and auctionsKnown then
       readOwnedAuctions()
       if frame and frame:IsShown() and tab == "mine" then
