@@ -40,7 +40,7 @@ class Bridge:
             raise PermissionError("not ready")
         url = window.get_current_url() or ""
         if not url.startswith(server.url):
-            raise PermissionError("the bridge only serves the AuctionWhore page")
+            raise PermissionError("the bridge only serves the AuctionGoblin page")
 
     def open_url(self, url: str) -> None:
         """Links to other sites open in the system browser, never inside the window."""
@@ -154,12 +154,12 @@ def run_gui(config_path: Path, relaunch_args: list[str]) -> int:
         return _run_gui(config_path, relaunch_args)
     except Exception:  # noqa: BLE001 - last-resort report of any startup failure
         details = traceback.format_exc()
-        log_file = config_path.parent / "auctionwhore-error.log"
+        log_file = config_path.parent / "auctiongoblin-error.log"
         with contextlib.suppress(OSError):
             log_file.parent.mkdir(parents=True, exist_ok=True)
             log_file.write_text(details, encoding="utf-8")
         message = (
-            f"AuctionWhore could not start.\n\n{details.strip().splitlines()[-1]}\n\nDetails: {log_file}"
+            f"AuctionGoblin could not start.\n\n{details.strip().splitlines()[-1]}\n\nDetails: {log_file}"
         )
         try:
             return show_error(message)
@@ -171,7 +171,7 @@ def native_error(message: str) -> int:
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, message, "AuctionWhore", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, message, "AuctionGoblin", 0x10)
     else:
         print(message, file=sys.stderr)
     return 1
@@ -190,12 +190,12 @@ def _run_gui(config_path: Path, relaunch_args: list[str]) -> int:
     except OSError as exc:
         return show_error(
             f"Port {app.config.dashboard_port} is in use ({exc}).\n\n"
-            "AuctionWhore is probably already running. If not, change dashboard_port in\n"
+            "AuctionGoblin is probably already running. If not, change dashboard_port in\n"
             f"{config_path}"
         )
     bridge = Bridge(app)
     window = webview.create_window(
-        f"AuctionWhore {__version__}",
+        f"AuctionGoblin {__version__}",
         server.url,
         js_api=bridge,
         width=1400,
@@ -223,7 +223,7 @@ def show_error(message: str) -> int:
 
     escaped = message.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br>")
     webview.create_window(
-        "AuctionWhore",
+        "AuctionGoblin",
         html=f'<body style="{ERROR_STYLE}">{escaped}</body>',
         width=640,
         height=260,

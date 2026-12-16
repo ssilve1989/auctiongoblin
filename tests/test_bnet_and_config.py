@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from auctionwhore.bnet import BnetClient
-from auctionwhore.config import ConfigError, parse_config
+from auctiongoblin.bnet import BnetClient
+from auctiongoblin.config import ConfigError, parse_config
 
 
 def make_client(handler) -> BnetClient:
@@ -99,7 +99,7 @@ def test_config_rejects_impossible_dashboard_port(monkeypatch, port):
 
 
 def test_no_command_from_source_creates_the_config_first(tmp_path):
-    from auctionwhore.cli import main
+    from auctiongoblin.cli import main
 
     path = tmp_path / "config.toml"
     assert main(["--config", str(path)]) == 0

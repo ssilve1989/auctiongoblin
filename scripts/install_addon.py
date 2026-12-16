@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "addon" / "AuctionWhore"
+SOURCE = ROOT / "addon" / "AuctionGoblin"
 CANDIDATES = [
     Path("/Applications/World of Warcraft/_forever_/Interface/AddOns"),
     Path("C:/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns"),
@@ -16,7 +16,7 @@ addons = next((p for p in CANDIDATES if p.is_dir()), None)
 if addons is None:
     sys.exit("Could not find the WoW Forever AddOns folder.")
 
-target = addons / "AuctionWhore"
+target = addons / "AuctionGoblin"
 target.mkdir(exist_ok=True)
 for path in SOURCE.iterdir():
     if path.name == "Data.lua" and (target / "Data.lua").exists():

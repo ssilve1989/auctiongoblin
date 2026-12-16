@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from lupa.lua51 import LuaRuntime
 
-CORE = Path(__file__).resolve().parent.parent / "addon" / "AuctionWhore" / "Core.lua"
+CORE = Path(__file__).resolve().parent.parent / "addon" / "AuctionGoblin" / "Core.lua"
 
 WOW_STUBS = """
 local frames = {}
@@ -19,7 +19,7 @@ function CreateFrame()
 end
 function fireAddonLoaded()
   for _, f in ipairs(frames) do
-    if f.scripts.OnEvent then f.scripts.OnEvent(f, "ADDON_LOADED", "AuctionWhore") end
+    if f.scripts.OnEvent then f.scripts.OnEvent(f, "ADDON_LOADED", "AuctionGoblin") end
   end
 end
 SlashCmdList = {}
@@ -33,7 +33,7 @@ C_Item = {
     return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, vendorPrices[id]
   end,
 }
-AuctionWhoreData = {
+AuctionGoblinData = {
   generated = 1800000000,
   houses = {
     [111] = { name = "Alliance", cut = 0.05, items = {
@@ -52,7 +52,7 @@ def lua():
     runtime.execute(WOW_STUBS)
     chunk = runtime.eval("loadstring")(CORE.read_text(), "Core.lua")
     ns = runtime.table()
-    chunk("AuctionWhore", ns)
+    chunk("AuctionGoblin", ns)
     runtime.globals().fireAddonLoaded()
     runtime.globals().ns = ns
     return runtime
@@ -92,9 +92,9 @@ def test_fresh_install_defaults_to_1g_per_purchase(lua):
 def test_v1_per_unit_setting_is_migrated():
     runtime = LuaRuntime(unpack_returned_tuples=True)
     runtime.execute(WOW_STUBS)
-    runtime.execute("AuctionWhoreDB = { minProfit = 100, margin = 0.2 }")
+    runtime.execute("AuctionGoblinDB = { minProfit = 100, margin = 0.2 }")
     ns = runtime.table()
-    runtime.eval("loadstring")(CORE.read_text(), "Core.lua")("AuctionWhore", ns)
+    runtime.eval("loadstring")(CORE.read_text(), "Core.lua")("AuctionGoblin", ns)
     runtime.globals().fireAddonLoaded()
 
     assert ns.db.minProfit == 10000
@@ -129,7 +129,7 @@ def test_vendor_flips_can_be_turned_off(lua):
 
 def test_house_switch_changes_cut(lua):
     SlashCmdList = lua.globals().SlashCmdList
-    SlashCmdList.AUCTIONWHORE("house 117")
+    SlashCmdList.AUCTIONGOBLIN("house 117")
 
     resale, _, _ = lua.eval("ns.Evaluate(7, true)")
 
@@ -137,6 +137,6 @@ def test_house_switch_changes_cut(lua):
 
 
 def test_minprofit_slash_command_accepts_gold_text(lua):
-    lua.globals().SlashCmdList.AUCTIONWHORE("minprofit 2g50s")
+    lua.globals().SlashCmdList.AUCTIONGOBLIN("minprofit 2g50s")
 
     assert lua.eval("ns.db.minProfit") == 25000

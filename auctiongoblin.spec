@@ -2,9 +2,9 @@
 
 
 a = Analysis(
-    ["src/auctionwhore/__main__.py"],
+    ["src/auctiongoblin/__main__.py"],
     pathex=["src"],
-    datas=[("src/auctionwhore/dashboard.html", "auctionwhore")],
+    datas=[("src/auctiongoblin/dashboard.html", "auctiongoblin")],
     excludes=["tkinter", "unittest", "pydoc"],
 )
 pyz = PYZ(a.pure)
@@ -13,7 +13,7 @@ exe = EXE(
     a.scripts,
     a.binaries,
     a.datas,
-    name="auctionwhore",
+    name="auctiongoblin",
     # Still a console program, so CLI commands print in a terminal. Double-clicked, the
     # console window it gets is hidden at once; a terminal's console is left alone.
     console=True,

@@ -3,12 +3,12 @@ from pathlib import Path
 
 import httpx
 
-from auctionwhore.collector import BACKFILL_EVERY_S, backfill_history
-from auctionwhore.config import Config
-from auctionwhore.history_sources import FlowCache
-from auctionwhore.market import AnalysisCache, FlipPosition, flip_position
-from auctionwhore.store import DailyRow, Store
-from auctionwhore.web import Dashboard
+from auctiongoblin.collector import BACKFILL_EVERY_S, backfill_history
+from auctiongoblin.config import Config
+from auctiongoblin.history_sources import FlowCache
+from auctiongoblin.market import AnalysisCache, FlipPosition, flip_position
+from auctiongoblin.store import DailyRow, Store
+from auctiongoblin.web import Dashboard
 
 DAY = 86400
 HOUR = 3600
@@ -152,7 +152,7 @@ def test_a_house_umbral_does_not_know_is_not_retried_every_cycle(tmp_path: Path)
 
 
 def test_backfilled_items_are_queued_for_names_after_signals(tmp_path: Path):
-    from auctionwhore.app import name_priority
+    from auctiongoblin.app import name_priority
 
     config = Config(client_id="a", client_secret="b", house_ids=(111,), data_dir=tmp_path)
     store = Store(config.db_path)

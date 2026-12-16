@@ -697,7 +697,7 @@ end
 
 local function createFrame()
   local parent = AuctionHouseFrame or UIParent
-  frame = CreateFrame("Frame", "AuctionWhoreSniperFrame", parent, "BasicFrameTemplateWithInset")
+  frame = CreateFrame("Frame", "AuctionGoblinSniperFrame", parent, "BasicFrameTemplateWithInset")
   frame:SetSize(FRAME_WIDTH, LIST_TOP + ROW_COUNT * ROW_HEIGHT + 104)
   local position = ns.db.position
   if position then
@@ -799,10 +799,10 @@ local function updateTitle()
   local house, houseID = ns.House()
   local age = ns.DataAgeHours()
   if house then
-    frame.title:SetText(string.format("AuctionWhore Sniper  |cffaaaaaa%s (%d), data %s old|r",
+    frame.title:SetText(string.format("AuctionGoblin Sniper  |cffaaaaaa%s (%d), data %s old|r",
       house.name or "?", houseID, age and string.format("%.1fh", age) or "?"))
   else
-    frame.title:SetText("AuctionWhore Sniper  |cffff6060no collector data|r")
+    frame.title:SetText("AuctionGoblin Sniper  |cffff6060no collector data|r")
   end
 end
 

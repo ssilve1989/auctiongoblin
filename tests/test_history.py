@@ -3,7 +3,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from auctionwhore.history_sources import (
+from auctiongoblin.history_sources import (
     FlowCache,
     HistoryError,
     fetch_tk_item,
@@ -11,8 +11,8 @@ from auctionwhore.history_sources import (
     parse_tk_item,
     parse_umbral_house,
 )
-from auctionwhore.listings import Listing
-from auctionwhore.store import DailyRow, Store
+from auctiongoblin.listings import Listing
+from auctiongoblin.store import DailyRow, Store
 
 DAY = 86400
 D0 = 1_800_000_000 - 1_800_000_000 % DAY
@@ -163,8 +163,8 @@ def test_daily_version_moves_only_when_complete_days_change(tmp_path: Path):
 
 
 def test_rollup_resumes_from_the_last_summarised_day(tmp_path: Path):
-    from auctionwhore.collector import rollup_days
-    from auctionwhore.config import Config
+    from auctiongoblin.collector import rollup_days
+    from auctiongoblin.config import Config
 
     config = Config(client_id="a", client_secret="b", house_ids=(111,), data_dir=tmp_path)
     store = Store(config.db_path)

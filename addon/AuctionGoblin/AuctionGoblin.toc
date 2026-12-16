@@ -1,0 +1,13 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: AuctionGoblin
+## Notes: Auction house market analysis for WoW: Forever: buy/sell/hold signals, relist advice, and a sniper. Data comes from the auctiongoblin collector.
+## Author: auctiongoblin
+## Version: 0.5.0
+## SavedVariables: AuctionGoblinDB
+
+Data.lua
+Core.lua
+Tooltip.lua
+Sniper.lua
+Market.lua

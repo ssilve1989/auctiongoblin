@@ -30,11 +30,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: auctionwhore-windows-x64.exe
-            built: dist/auctionwhore.exe
+            artifact: auctiongoblin-windows-x64.exe
+            built: dist/auctiongoblin.exe
           - os: macos-latest
-            artifact: auctionwhore-macos-arm64
-            built: dist/auctionwhore
+            artifact: auctiongoblin-macos-arm64
+            built: dist/auctiongoblin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
           version: "0.12.18"
           python-version: "3.13"
       - run: uv sync --all-groups
-      - run: uv run pyinstaller --clean --noconfirm auctionwhore.spec
+      - run: uv run pyinstaller --clean --noconfirm auctiongoblin.spec
       - name: Smoke-test the executable
         shell: bash
         run: |
@@ -70,8 +70,8 @@ jobs:
       - run: mise run addon-zip
       - uses: actions/upload-artifact@v4
         with:
-          name: AuctionWhore-addon.zip
-          path: dist/AuctionWhore-addon.zip
+          name: AuctionGoblin-addon.zip
+          path: dist/AuctionGoblin-addon.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -85,7 +85,7 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           grep -qx "version = \"$tag\"" pyproject.toml || { echo "pyproject.toml version is not $tag"; exit 1; }
-          grep -qx "__version__ = \"$tag\"" src/auctionwhore/__init__.py || { echo "__init__.py version is not $tag"; exit 1; }
+          grep -qx "__version__ = \"$tag\"" src/auctiongoblin/__init__.py || { echo "__init__.py version is not $tag"; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           path: artifacts

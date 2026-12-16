@@ -59,7 +59,7 @@ def data_time(last_modified: str | None, fetched_at: int) -> int:
 def collect_once(config: Config, client: BnetClient, store: Store, log: Log) -> bool:
     """Fetch every configured house. Returns True if any new data was stored."""
     if not config.house_ids:
-        raise ValueError("No house_ids configured. Run `auctionwhore houses` and add some.")
+        raise ValueError("No house_ids configured. Run `auctiongoblin houses` and add some.")
 
     if any(store.house_name(h) is None for h in config.house_ids):
         store.save_houses(fetch_house_names(client, config.ruleset_id))

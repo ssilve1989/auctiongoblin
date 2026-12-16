@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Install the AuctionWhore addon into the WoW Forever AddOns folder.
+    Install the AuctionGoblin addon into the WoW Forever AddOns folder.
 
 .DESCRIPTION
-    Mirrors addon/AuctionWhore into <WoW>/_forever_/Interface/AddOns/AuctionWhore:
+    Mirrors addon/AuctionGoblin into <WoW>/_forever_/Interface/AddOns/AuctionGoblin:
     new and changed files are copied, files no longer in the repo are removed,
     and an existing Data.lua (the collector's real prices) is always kept.
 
@@ -19,7 +19,7 @@
 param([string]$WowPath)
 
 $ErrorActionPreference = 'Stop'
-$source = Join-Path $PSScriptRoot '..\addon\AuctionWhore' | Resolve-Path
+$source = Join-Path $PSScriptRoot '..\addon\AuctionGoblin' | Resolve-Path
 
 function Get-AddOnsDir([string]$dir) {
     if ((Split-Path $dir -Leaf) -eq 'AddOns') { return (Resolve-Path $dir).Path }
@@ -54,7 +54,7 @@ if (-not $addons) {
     Write-Error "Could not find the WoW Forever AddOns folder. Pass it with -WowPath `"<path to World of Warcraft>`"."
 }
 
-$target = Join-Path $addons 'AuctionWhore'
+$target = Join-Path $addons 'AuctionGoblin'
 New-Item -ItemType Directory -Force $target | Out-Null
 
 $copied = 0
@@ -76,5 +76,5 @@ foreach ($file in Get-ChildItem $target -Recurse -File) {
     }
 }
 
-Write-Host "Installed AuctionWhore to $target ($copied copied, $removed stale removed, Data.lua kept)."
+Write-Host "Installed AuctionGoblin to $target ($copied copied, $removed stale removed, Data.lua kept)."
 Write-Host "Type /reload in game to load it."

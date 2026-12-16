@@ -1,6 +1,6 @@
 """Ties config, dashboard server, collector and self-update together.
 
-The window (gui.py) and the headless `auctionwhore run` both drive one AppController.
+The window (gui.py) and the headless `auctiongoblin run` both drive one AppController.
 """
 
 from __future__ import annotations
@@ -143,7 +143,7 @@ class AppController:
         exe = running_executable()
         if exe:
             cleanup_old(exe)
-        self.log(f"auctionwhore {__version__}, config {self.config_path}")
+        self.log(f"auctiongoblin {__version__}, config {self.config_path}")
         self.start_collector()
         threading.Thread(target=self._update_loop, name="updates", daemon=True).start()
 
@@ -385,7 +385,7 @@ class AppController:
 ENV_OVERRIDES = {
     "client_id": "BNET_CLIENT_ID",
     "client_secret": "BNET_CLIENT_SECRET",
-    "github_token": "AUCTIONWHORE_GITHUB_TOKEN",
+    "github_token": "AUCTIONGOBLIN_GITHUB_TOKEN",
 }
 
 SETTING_KEYS = (

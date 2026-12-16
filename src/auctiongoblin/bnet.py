@@ -2,7 +2,7 @@
 
 Forever has no realms: auction data hangs off *rulesets* in the `dynamic-forever-{region}`
 namespace. These routes are community-documented, not officially, so the client is
-deliberately tolerant and `auctionwhore probe` exists to check them against the live API.
+deliberately tolerant and `auctiongoblin probe` exists to check them against the live API.
 """
 
 from __future__ import annotations

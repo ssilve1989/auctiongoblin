@@ -1,7 +1,7 @@
 import math
 from pathlib import Path
 
-from auctionwhore.analytics import (
+from auctiongoblin.analytics import (
     DAY,
     HOUR,
     Backtest,
@@ -13,9 +13,9 @@ from auctionwhore.analytics import (
     iter_series,
     trend_pct_per_day,
 )
-from auctionwhore.listings import Listing
-from auctionwhore.market import analyse_house, item_chart
-from auctionwhore.store import DailyRow, Store
+from auctiongoblin.listings import Listing
+from auctiongoblin.market import analyse_house, item_chart
+from auctiongoblin.store import DailyRow, Store
 
 T0 = 1_800_000_000 - 1_800_000_000 % DAY  # midnight UTC
 RULES = Rules(cut=0.05, margin=0.15, min_profit=10000)
@@ -304,8 +304,8 @@ def test_unknown_sales_are_new_not_avoid():
 
 
 def test_analyse_house_uses_backfilled_days_and_recomputes_after_a_backfill(tmp_path: Path):
-    from auctionwhore.config import Config
-    from auctionwhore.market import AnalysisCache
+    from auctiongoblin.config import Config
+    from auctiongoblin.market import AnalysisCache
 
     config = Config(client_id="a", client_secret="b", house_ids=(111,), data_dir=tmp_path)
     store = Store(config.db_path)

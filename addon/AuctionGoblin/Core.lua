@@ -1,4 +1,4 @@
--- AuctionWhore core: settings, price lookups, deal maths, slash commands.
+-- AuctionGoblin core: settings, price lookups, deal maths, slash commands.
 local addonName, ns = ...
 
 local SETTINGS_VERSION = 2
@@ -30,13 +30,13 @@ local function migrate(db)
 end
 
 local function msg(text)
-  print("|cff33ff99AuctionWhore|r: " .. text)
+  print("|cff33ff99AuctionGoblin|r: " .. text)
 end
 ns.msg = msg
 
 -- The house table currently selected, or nil if no collector data is loaded.
 function ns.House()
-  local data = AuctionWhoreData
+  local data = AuctionGoblinData
   if type(data) ~= "table" or type(data.houses) ~= "table" then
     return nil, nil
   end
@@ -325,7 +325,7 @@ end
 -- Age of the prices themselves: the newest snapshot behind the selected house, not when
 -- Data.lua was written (the collector re-exports old data at startup).
 function ns.DataAgeHours()
-  local data = AuctionWhoreData
+  local data = AuctionGoblinData
   if type(data) ~= "table" or not GetServerTime then
     return nil
   end
@@ -347,7 +347,7 @@ end
 local function status()
   local house, houseID = ns.House()
   if not house then
-    msg("no price data loaded. Run the auctionwhore collector, then /reload.")
+    msg("no price data loaded. Run the auctiongoblin collector, then /reload.")
   else
     local count = 0
     for _ in pairs(house.items or {}) do
@@ -363,7 +363,7 @@ local function status()
 end
 
 local function listHouses()
-  local data = AuctionWhoreData
+  local data = AuctionGoblinData
   if type(data) ~= "table" or type(data.houses) ~= "table" then
     msg("no price data loaded.")
     return
@@ -374,12 +374,12 @@ local function listHouses()
 end
 
 local function usage()
-  msg("/aw status | market | sniper | house [id] | minprofit <1g50s> | margin <percent> | conf <percent> | vendor on/off")
+  msg("/ag status | market | sniper | house [id] | minprofit <1g50s> | margin <percent> | conf <percent> | vendor on/off")
 end
 
-SLASH_AUCTIONWHORE1 = "/aw"
-SLASH_AUCTIONWHORE2 = "/auctionwhore"
-SlashCmdList.AUCTIONWHORE = function(input)
+SLASH_AUCTIONGOBLIN1 = "/ag"
+SLASH_AUCTIONGOBLIN2 = "/auctiongoblin"
+SlashCmdList.AUCTIONGOBLIN = function(input)
   local command, arg = string.match(input or "", "^%s*(%S*)%s*(.-)%s*$")
   command = string.lower(command or "")
   local number = tonumber(arg)
@@ -424,15 +424,15 @@ loader:SetScript("OnEvent", function(self, _, name)
   if name ~= addonName then
     return
   end
-  AuctionWhoreDB = AuctionWhoreDB or {}
-  migrate(AuctionWhoreDB)
-  copyDefaults(AuctionWhoreDB, ns.defaults)
-  ns.db = AuctionWhoreDB
+  AuctionGoblinDB = AuctionGoblinDB or {}
+  migrate(AuctionGoblinDB)
+  copyDefaults(AuctionGoblinDB, ns.defaults)
+  ns.db = AuctionGoblinDB
   self:UnregisterEvent("ADDON_LOADED")
 
   local age = ns.DataAgeHours()
   if not ns.House() then
-    msg("no price data yet. Run the auctionwhore collector, then /reload.")
+    msg("no price data yet. Run the auctiongoblin collector, then /reload.")
   elseif age and age > 6 then
     msg(string.format("price data is %.0f hours old. Is the collector running?", age))
   end

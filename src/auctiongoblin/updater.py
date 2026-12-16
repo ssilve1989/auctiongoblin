@@ -25,8 +25,8 @@ import httpx
 from . import __version__
 
 API = "https://api.github.com"
-ADDON_ASSET = "AuctionWhore-addon.zip"
-ADDON_FOLDER = "AuctionWhore"
+ADDON_ASSET = "AuctionGoblin-addon.zip"
+ADDON_FOLDER = "AuctionGoblin"
 KEEP_IN_ADDON = frozenset({"Data.lua"})  # written by the collector, never shipped
 
 Log = Callable[[str], None]
@@ -71,9 +71,9 @@ def binary_asset_name(system: str | None = None, machine: str | None = None) -> 
     system = system or platform.system()
     machine = (machine or platform.machine()).lower()
     if system == "Windows" and machine in ("amd64", "x86_64"):
-        return "auctionwhore-windows-x64.exe"
+        return "auctiongoblin-windows-x64.exe"
     if system == "Darwin" and machine == "arm64":
-        return "auctionwhore-macos-arm64"
+        return "auctiongoblin-macos-arm64"
     return None
 
 
@@ -107,7 +107,7 @@ def parse_release(data: object) -> Release:
 
 
 def _headers(token: str) -> dict[str, str]:
-    headers = {"X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"auctionwhore/{__version__}"}
+    headers = {"X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"auctiongoblin/{__version__}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -127,10 +127,15 @@ def fetch_latest(repo: str, token: str, client: httpx.Client | None = None) -> R
         if own:
             client.close()
     if response.status_code == 404:
-        hint = "" if token else " The repository is private: set github_token in Settings."
+        hint = "" if token else " If you update from a private fork, set github_token in Settings."
         raise UpdateError(f"no release found for {repo} (HTTP 404).{hint}")
     if response.status_code in (401, 403):
-        raise UpdateError(f"GitHub refused the request (HTTP {response.status_code}); check github_token.")
+        hint = (
+            "check github_token."
+            if token
+            else "GitHub may be rate-limiting anonymous requests; try later or set github_token."
+        )
+        raise UpdateError(f"GitHub refused the request (HTTP {response.status_code}); {hint}")
     if response.status_code != 200:
         raise UpdateError(f"GitHub returned HTTP {response.status_code}")
     try:
@@ -230,7 +235,7 @@ def running_executable() -> Path | None:
     return None
 
 
-JUST_INSTALLED_ENV = "AUCTIONWHORE_INSTALLED_TAG"
+JUST_INSTALLED_ENV = "AUCTIONGOBLIN_INSTALLED_TAG"
 
 
 def just_installed_tag() -> str | None:

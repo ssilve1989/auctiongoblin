@@ -185,7 +185,7 @@ class Dashboard:
 
 
 def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
-    page = resources.files("auctionwhore").joinpath("dashboard.html").read_bytes()
+    page = resources.files("auctiongoblin").joinpath("dashboard.html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib signature

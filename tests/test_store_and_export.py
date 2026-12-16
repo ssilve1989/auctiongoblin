@@ -2,9 +2,9 @@ from pathlib import Path
 
 from luaparser import ast
 
-from auctionwhore.export_lua import HouseExport, render, write_atomic
-from auctionwhore.listings import Listing
-from auctionwhore.store import MIGRATIONS, Store
+from auctiongoblin.export_lua import HouseExport, render, write_atomic
+from auctiongoblin.listings import Listing
+from auctiongoblin.store import MIGRATIONS, Store
 
 HOUR = 3600
 T0 = 1_800_000_000
@@ -94,7 +94,7 @@ def test_rendered_data_file_is_valid_lua(tmp_path: Path):
 def test_old_database_is_migrated_in_place(tmp_path: Path):
     import sqlite3
 
-    from auctionwhore.store import SCHEMA
+    from auctiongoblin.store import SCHEMA
 
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)
@@ -127,7 +127,7 @@ def test_flow_columns_record_new_listings_and_sales(tmp_path: Path):
 
 
 def test_server_time_is_used_when_sane():
-    from auctionwhore.collector import data_time
+    from auctiongoblin.collector import data_time
 
     fetched = 1_800_000_000
     header = "Fri, 15 Jan 2027 07:40:00 GMT"  # 1800000000 is 08:00:00 that day
@@ -143,8 +143,8 @@ def test_data_file_loads_past_lua_constant_limit():
 
     from lupa.lua51 import LuaRuntime
 
-    from auctionwhore.analytics import Signal
-    from auctionwhore.store import ItemValue
+    from auctiongoblin.analytics import Signal
+    from auctiongoblin.store import ItemValue
 
     rng = random.Random(1)
     houses = []
@@ -178,14 +178,14 @@ def test_data_file_loads_past_lua_constant_limit():
 
     lua.execute(render("us", 2, T0, houses))
 
-    assert lua.eval("AuctionWhoreData.houses[109].items[7999][7]") == houses[9].signals[7999].fair
+    assert lua.eval("AuctionGoblinData.houses[109].items[7999][7]") == houses[9].signals[7999].fair
 
 
 def test_concurrent_first_opens_of_an_old_database_both_succeed(tmp_path: Path):
     import sqlite3
     import threading
 
-    from auctionwhore.store import SCHEMA
+    from auctiongoblin.store import SCHEMA
 
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)

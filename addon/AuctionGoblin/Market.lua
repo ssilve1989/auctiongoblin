@@ -424,7 +424,7 @@ local function button(text, width, onClick)
 end
 
 local function createFrame()
-  frame = CreateFrame("Frame", "AuctionWhoreMarketFrame", UIParent, "BasicFrameTemplateWithInset")
+  frame = CreateFrame("Frame", "AuctionGoblinMarketFrame", UIParent, "BasicFrameTemplateWithInset")
   frame:SetSize(WIDTH, LIST_TOP + ROW_COUNT * ROW_HEIGHT + 40)
   local position = ns.db.marketPosition
   if position then
@@ -449,12 +449,12 @@ local function createFrame()
     render()
   end)
   if UISpecialFrames then
-    table.insert(UISpecialFrames, "AuctionWhoreMarketFrame") -- Escape closes it
+    table.insert(UISpecialFrames, "AuctionGoblinMarketFrame") -- Escape closes it
   end
 
   local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   title:SetPoint("TOP", 0, -5)
-  title:SetText("AuctionWhore Market")
+  title:SetText("AuctionGoblin Market")
 
   frame.tabs = {
     signals = button("Signals", 90, function()

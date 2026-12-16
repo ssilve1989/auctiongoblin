@@ -4,11 +4,11 @@ from pathlib import Path
 
 import httpx
 
-from auctionwhore.app import AppController
-from auctionwhore.bnet import BnetClient
-from auctionwhore.config import Config, parse_config, render_config
-from auctionwhore.market import AnalysisCache
-from auctionwhore.service import CollectorService, LogBuffer
+from auctiongoblin.app import AppController
+from auctiongoblin.bnet import BnetClient
+from auctiongoblin.config import Config, parse_config, render_config
+from auctiongoblin.market import AnalysisCache
+from auctiongoblin.service import CollectorService, LogBuffer
 
 
 def test_rendered_config_round_trips_every_setting():
@@ -19,7 +19,7 @@ def test_rendered_config_round_trips_every_setting():
         ruleset_id=3,
         house_ids=(111, 116),
         addon_house_ids=(111,),
-        addon_dir=Path("C:/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore"),
+        addon_dir=Path("C:/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/AuctionGoblin"),
         data_dir=Path("/data/aw"),
         cut_overrides={111: 0.1},
         poll_minutes=30,
@@ -97,7 +97,7 @@ def test_service_collects_then_stops_between_cycles(tmp_path: Path):
 
 def test_secrets_from_environment_are_not_written_to_the_config(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("BNET_CLIENT_SECRET", "from-env")
-    monkeypatch.setenv("AUCTIONWHORE_GITHUB_TOKEN", "env-token")
+    monkeypatch.setenv("AUCTIONGOBLIN_GITHUB_TOKEN", "env-token")
     path = tmp_path / "config.toml"
     path.write_text(f'client_id = "id"\nclient_secret = ""\ndata_dir = "{tmp_path.as_posix()}"\n')
     app = AppController(path, LogBuffer(), [])
@@ -200,7 +200,7 @@ def test_an_unwritable_config_reports_an_error_instead_of_raising(tmp_path: Path
     def refuse(path, config):
         raise PermissionError("locked")
 
-    monkeypatch.setattr("auctionwhore.app.save_config", refuse)
+    monkeypatch.setattr("auctiongoblin.app.save_config", refuse)
     result = app.save_settings(app.settings())
 
     assert result["ok"] is False
@@ -223,19 +223,19 @@ def test_service_that_cannot_open_its_database_shows_stopped_with_the_error(tmp_
 
 
 def test_update_that_cannot_relaunch_brings_the_app_back(tmp_path: Path, monkeypatch):
-    from auctionwhore.updater import parse_release
+    from auctiongoblin.updater import parse_release
 
-    exe = tmp_path / "auctionwhore"
+    exe = tmp_path / "auctiongoblin"
     exe.write_bytes(b"x")
     release = parse_release({"tag_name": "v99.0.0", "assets": []})
-    monkeypatch.setattr("auctionwhore.app.running_executable", lambda: exe)
-    monkeypatch.setattr("auctionwhore.app.fetch_latest", lambda repo, token: release)
-    monkeypatch.setattr("auctionwhore.app.apply_update", lambda *args: None)
+    monkeypatch.setattr("auctiongoblin.app.running_executable", lambda: exe)
+    monkeypatch.setattr("auctiongoblin.app.fetch_latest", lambda repo, token: release)
+    monkeypatch.setattr("auctiongoblin.app.apply_update", lambda *args: None)
 
     def broken(*args, **kwargs):
         raise OSError("blocked by antivirus")
 
-    monkeypatch.setattr("auctionwhore.app.relaunch", broken)
+    monkeypatch.setattr("auctiongoblin.app.relaunch", broken)
     app = AppController(configured(tmp_path), LogBuffer(), [])
     app.start_server()
     fake = FakeService()

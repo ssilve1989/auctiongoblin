@@ -17,19 +17,19 @@ run = "uv run pytest -q"
 description = "Lint Python and syntax-check the Lua addon"
 run = [
   "uv run ruff check src tests scripts",
-  "uv run python scripts/check_lua.py addon/AuctionWhore",
+  "uv run python scripts/check_lua.py addon/AuctionGoblin",
 ]
 
 [tasks.collector]
 description = "Run the collector CLI, e.g. `mise run collector -- probe`"
-run = "uv run auctionwhore"
+run = "uv run auctiongoblin"
 
 [tasks.build]
 description = "Build the standalone collector executable into dist/"
-run = "uv run pyinstaller --clean --noconfirm auctionwhore.spec"
+run = "uv run pyinstaller --clean --noconfirm auctiongoblin.spec"
 
 [tasks.addon-zip]
-description = "Zip the WoW addon into dist/AuctionWhore-addon.zip"
+description = "Zip the WoW addon into dist/AuctionGoblin-addon.zip"
 run = "uv run python scripts/zip_addon.py"
 
 [tasks.install-addon]

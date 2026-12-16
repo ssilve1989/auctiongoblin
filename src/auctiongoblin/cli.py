@@ -197,7 +197,7 @@ def cmd_update(config: Config, check_only: bool) -> int:
     except (UpdateError, OSError) as exc:
         print(f"update failed: {exc}", file=sys.stderr)
         return 1
-    print("done. Start auctionwhore again to use the new version.")
+    print("done. Start auctiongoblin again to use the new version.")
     return 0
 
 
@@ -293,7 +293,7 @@ def cmd_status(config: Config, store: Store) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="auctionwhore", description="WoW: Forever auction house collector")
+    parser = argparse.ArgumentParser(prog="auctiongoblin", description="WoW: Forever auction house collector")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--config", type=Path, help="config file (default: per-user config dir)")
     sub = parser.add_subparsers(dest="command")

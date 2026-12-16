@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from lupa.lua51 import LuaRuntime
 
-ADDON = Path(__file__).resolve().parent.parent / "addon" / "AuctionWhore"
+ADDON = Path(__file__).resolve().parent.parent / "addon" / "AuctionGoblin"
 
 STUBS = """
 frames = {}
@@ -84,7 +84,7 @@ C_AuctionHouse = {
 
 items = {}
 for i = 1, 2000 do items[i] = { 100000, 100000, 5, 3, 0.9 } end
-AuctionWhoreData = {
+AuctionGoblinData = {
   generated = 1800000000,
   houses = { [111] = { name = "AH", cut = 0.05, items = items, deals = {} } },
 }
@@ -98,9 +98,9 @@ def lua():
     ns = runtime.table()
     load = runtime.eval("loadstring")
     for name in ("Core.lua", "Sniper.lua"):
-        load((ADDON / name).read_text(), name)("AuctionWhore", ns)
+        load((ADDON / name).read_text(), name)("AuctionGoblin", ns)
     runtime.globals().ns = ns
-    runtime.execute('fire("ADDON_LOADED", "AuctionWhore")')
+    runtime.execute('fire("ADDON_LOADED", "AuctionGoblin")')
     # Count evaluations to prove each result is checked once, not once per page.
     runtime.execute(
         """
@@ -124,11 +124,11 @@ def run_scan(lua, max_ticks=500):
         """
     )
     lua.execute('fire("AUCTION_HOUSE_SHOW")')
-    lua.execute("AuctionWhoreSniperFrame.scan.scripts.OnClick()")
+    lua.execute("AuctionGoblinSniperFrame.scan.scripts.OnClick()")
     lua.execute('fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")')
     for ticks in range(1, max_ticks + 1):
         lua.execute("now = now + 0.1; tick()")
-        if lua.eval("AuctionWhoreSniperFrame.scan.text") == "Scan":
+        if lua.eval("AuctionGoblinSniperFrame.scan.text") == "Scan":
             return ticks
     raise AssertionError("scan never finished")
 
@@ -137,7 +137,7 @@ def test_scan_checks_every_item_exactly_once_and_finds_deals(lua):
     ticks = run_scan(lua)
 
     assert lua.eval("evaluations") == 2000
-    status = lua.eval("AuctionWhoreSniperFrame.status.text")
+    status = lua.eval("AuctionGoblinSniperFrame.status.text")
     assert "2000 items checked, 200 deals" in status
     # Fallback budget is 150 results per frame, so 2,000 results need at least 14 frames.
     assert ticks >= 14
@@ -154,6 +154,6 @@ def test_one_gold_minimum_filters_small_flips(lua):
 
     run_scan(lua)
 
-    status = lua.eval("AuctionWhoreSniperFrame.status.text")
+    status = lua.eval("AuctionGoblinSniperFrame.status.text")
     # Of the 200 discounted items, item 20 is now under the 1g minimum.
     assert "199 deals" in status

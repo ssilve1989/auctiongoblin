@@ -11,7 +11,7 @@ from pathlib import Path
 
 from platformdirs import user_config_dir, user_data_dir
 
-APP_NAME = "auctionwhore"
+APP_NAME = "auctiongoblin"
 
 # Community-reported house IDs (identical in every region). Blackwater is the neutral
 # auction house and reportedly takes a 15% cut instead of 5%.
@@ -20,7 +20,7 @@ FACTION_CUT = 0.05
 BLACKWATER_CUT = 0.15
 
 REGIONS = ("us", "eu", "kr", "tw")
-DEFAULT_UPDATE_REPO = "ssilve1989/auctionwhore"
+DEFAULT_UPDATE_REPO = "ssilve1989/auctiongoblin"
 
 
 class ConfigError(Exception):
@@ -66,14 +66,14 @@ class Config:
 
 
 def default_config_path() -> Path:
-    override = os.environ.get("AUCTIONWHORE_CONFIG")
+    override = os.environ.get("AUCTIONGOBLIN_CONFIG")
     if override:
         return Path(override).expanduser()
     return Path(user_config_dir(APP_NAME, appauthor=False)) / "config.toml"
 
 
 CONFIG_TEMPLATE = """\
-# auctionwhore collector configuration. The app's Settings page rewrites this file.
+# auctiongoblin collector configuration. The app's Settings page rewrites this file.
 #
 # 1. Create an API client at https://develop.battle.net/access/clients
 #    (any name; redirect URL can be http://localhost). Paste its ID and secret below.
@@ -88,7 +88,7 @@ region = {region}
 # All rulesets currently report the same auction houses.
 ruleset_id = {ruleset_id}
 
-# Auction house IDs to track. Run `auctionwhore houses` to list them.
+# Auction house IDs to track. Run `auctiongoblin houses` to list them.
 # Reported layout: Alliance 110 111 112 119 123, Horde 113 114 115 120 124,
 # Blackwater (neutral) 116 117 118 121 125.
 house_ids = {house_ids}
@@ -104,9 +104,9 @@ dashboard_port = {dashboard_port}
 # unchanged data is skipped, so checking more often only costs a tiny request.
 poll_minutes = {poll_minutes}
 
-# The AuctionWhore addon folder. The collector writes Data.lua here.
-# Windows example: 'C:\\Program Files (x86)\\World of Warcraft\\_forever_\\Interface\\AddOns\\AuctionWhore'
-# macOS example:   '/Applications/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore'
+# The AuctionGoblin addon folder. The collector writes Data.lua here.
+# Windows example: 'C:\\Program Files (x86)\\World of Warcraft\\_forever_\\Interface\\AddOns\\AuctionGoblin'
+# macOS example:   '/Applications/World of Warcraft/_forever_/Interface/AddOns/AuctionGoblin'
 addon_dir = {addon_dir}
 
 # Where price history is stored. Leave commented to use the per-user data folder.
@@ -118,8 +118,8 @@ min_confidence = {min_confidence}
 min_profit_copper = {min_profit_copper}
 
 # Updates: the app checks the latest GitHub release and, when auto_update is on,
-# installs it (collector and addon) and restarts itself. The repository is private, so
-# a GitHub token with read access to it is needed (or set AUCTIONWHORE_GITHUB_TOKEN).
+# installs it (collector and addon) and restarts itself. github_token is optional: only
+# needed if update_repo points at a private fork (or set AUCTIONGOBLIN_GITHUB_TOKEN).
 auto_update = {auto_update}
 github_token = {github_token}
 update_repo = {update_repo}
@@ -175,9 +175,9 @@ def render_config(config: Config) -> str:
 
 def guess_addon_dir() -> str:
     candidates = [
-        Path("/Applications/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore"),
-        Path("C:/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore"),
-        Path("C:/Program Files/World of Warcraft/_forever_/Interface/AddOns/AuctionWhore"),
+        Path("/Applications/World of Warcraft/_forever_/Interface/AddOns/AuctionGoblin"),
+        Path("C:/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/AuctionGoblin"),
+        Path("C:/Program Files/World of Warcraft/_forever_/Interface/AddOns/AuctionGoblin"),
     ]
     for candidate in candidates:
         if candidate.parent.is_dir():
@@ -205,7 +205,7 @@ def save_config(path: Path, config: Config) -> None:
 def load_config(path: Path | None = None, require_credentials: bool = True) -> Config:
     path = path or default_config_path()
     if not path.exists():
-        raise ConfigError(f"No config file at {path}. Run `auctionwhore init` first.")
+        raise ConfigError(f"No config file at {path}. Run `auctiongoblin init` first.")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
@@ -278,7 +278,7 @@ def parse_config(raw: dict[str, object], require_credentials: bool = True) -> Co
         min_confidence=_float(raw, "min_confidence", defaults.min_confidence),
         min_profit_copper=_int(raw, "min_profit_copper", defaults.min_profit_copper),
         auto_update=auto_update,
-        github_token=os.environ.get("AUCTIONWHORE_GITHUB_TOKEN") or _str(raw, "github_token"),
+        github_token=os.environ.get("AUCTIONGOBLIN_GITHUB_TOKEN") or _str(raw, "github_token"),
         update_repo=update_repo,
         history_backfill=history_backfill,
     )

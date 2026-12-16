@@ -1,5 +1,5 @@
-from auctionwhore.listings import Listing, parse_auctions
-from auctionwhore.pricing import (
+from auctiongoblin.listings import Listing, parse_auctions
+from auctiongoblin.pricing import (
     PreviousListing,
     aggregate_snapshot,
     confidence,

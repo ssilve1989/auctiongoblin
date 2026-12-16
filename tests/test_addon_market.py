@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 from lupa.lua51 import LuaRuntime
 
-from auctionwhore.analytics import BacktestResult, Signal
-from auctionwhore.export_lua import HouseExport, render
-from auctionwhore.store import ItemValue
+from auctiongoblin.analytics import BacktestResult, Signal
+from auctiongoblin.export_lua import HouseExport, render
+from auctiongoblin.store import ItemValue
 
-ADDON = Path(__file__).resolve().parent.parent / "addon" / "AuctionWhore"
+ADDON = Path(__file__).resolve().parent.parent / "addon" / "AuctionGoblin"
 SNIPER_TESTS = Path(__file__).with_name("test_addon_sniper.py")
 
 
@@ -77,9 +77,9 @@ def lua():
     ns = runtime.table()
     load = runtime.eval("loadstring")
     for name in ("Core.lua", "Sniper.lua", "Market.lua"):
-        load((ADDON / name).read_text(), name)("AuctionWhore", ns)
+        load((ADDON / name).read_text(), name)("AuctionGoblin", ns)
     runtime.globals().ns = ns
-    runtime.execute('fire("ADDON_LOADED", "AuctionWhore")')
+    runtime.execute('fire("ADDON_LOADED", "AuctionGoblin")')
     return runtime
 
 
@@ -91,7 +91,7 @@ def test_collector_output_round_trips_into_signals(lua):
     assert s.z == pytest.approx(-1.2)
     assert s.bestBuyHour == 3 and s.bestSellHour == 20
     assert lua.eval("ns.Signal(4)").bestBuyHour is None
-    assert lua.eval("AuctionWhoreData.houses[111].backtest.hitRate") == 0.75
+    assert lua.eval("AuctionGoblinData.houses[111].backtest.hitRate") == 0.75
 
 
 def test_recommendations_for_things_you_hold(lua):
@@ -127,7 +127,7 @@ def test_no_cancel_when_gain_does_not_cover_deposit_and_minimum(lua):
 
 
 def test_no_relist_advice_on_stale_prices(lua):
-    lua.execute("AuctionWhoreData.generated = GetServerTime() - 5 * 3600")
+    lua.execute("AuctionGoblinData.generated = GetServerTime() - 5 * 3600")
 
     verdict, _ = lua.eval("ns.Recommend(2, 80000, 5)")
 
@@ -143,13 +143,13 @@ def test_purchase_log_gives_average_cost(lua):
 
 def test_market_window_lists_signals_strongest_first(lua):
     lua.execute("ns.ToggleMarket()")
-    buy_rows = lua.eval("AuctionWhoreMarketFrame.count.text")
-    lua.execute("AuctionWhoreMarketFrame.filters[4].scripts.OnClick()")  # All
+    buy_rows = lua.eval("AuctionGoblinMarketFrame.count.text")
+    lua.execute("AuctionGoblinMarketFrame.filters[4].scripts.OnClick()")  # All
 
     assert buy_rows == "1-1 of 1"
-    assert lua.eval("AuctionWhoreMarketFrame.count.text") == "1-4 of 4"
-    assert "9.5 days of history" in lua.eval("AuctionWhoreMarketFrame.summary.text")
-    assert "75% profitable" in lua.eval("AuctionWhoreMarketFrame.summary.text")
+    assert lua.eval("AuctionGoblinMarketFrame.count.text") == "1-4 of 4"
+    assert "9.5 days of history" in lua.eval("AuctionGoblinMarketFrame.summary.text")
+    assert "75% profitable" in lua.eval("AuctionGoblinMarketFrame.summary.text")
 
 
 def test_my_items_tab_reads_bags_and_advises(lua):
@@ -163,11 +163,11 @@ def test_my_items_tab_reads_bags_and_advises(lua):
           end,
         }
         ns.ToggleMarket()
-        AuctionWhoreMarketFrame.tabs.mine.scripts.OnClick()
+        AuctionGoblinMarketFrame.tabs.mine.scripts.OnClick()
         """
     )
 
-    assert lua.eval("AuctionWhoreMarketFrame.count.text") == "1-2 of 2"
+    assert lua.eval("AuctionGoblinMarketFrame.count.text") == "1-2 of 2"
 
 
 def test_owned_auction_that_was_undercut_says_relist(lua):
@@ -184,7 +184,7 @@ def test_owned_auction_that_was_undercut_says_relist(lua):
           end,
         }
         ns.ToggleMarket()
-        AuctionWhoreMarketFrame.tabs.mine.scripts.OnClick()
+        AuctionGoblinMarketFrame.tabs.mine.scripts.OnClick()
         fire("OWNED_AUCTIONS_UPDATED")
         verdicts = {}
         for _, f in ipairs(frames) do
@@ -213,12 +213,12 @@ OWNED_AUCTION = """
       end,
     }
     ns.ToggleMarket()
-    AuctionWhoreMarketFrame.tabs.mine.scripts.OnClick()
+    AuctionGoblinMarketFrame.tabs.mine.scripts.OnClick()
 """
 
 
 def shown_count(lua) -> str:
-    return lua.eval("AuctionWhoreMarketFrame.count.text")
+    return lua.eval("AuctionGoblinMarketFrame.count.text")
 
 
 def test_auction_with_unknown_item_type_waits_for_item_data(lua):
@@ -241,7 +241,7 @@ def test_leaving_the_auction_house_forgets_listed_auctions(lua):
 
     assert listed == "1-1 of 1"
     assert shown_count(lua) == "nothing to show"
-    assert "open the auction house" in lua.eval("AuctionWhoreMarketFrame.summary.text")
+    assert "open the auction house" in lua.eval("AuctionGoblinMarketFrame.summary.text")
 
 
 def test_undercut_advice_weighs_the_deposit(lua):
@@ -254,7 +254,7 @@ def test_undercut_advice_weighs_the_deposit(lua):
 
 
 def test_data_age_comes_from_the_snapshot_not_the_export(lua):
-    lua.execute("AuctionWhoreData.houses[111].dataTime = GetServerTime() - 48 * 3600")
+    lua.execute("AuctionGoblinData.houses[111].dataTime = GetServerTime() - 48 * 3600")
 
     assert lua.eval("ns.DataAgeHours()") == 48
     assert lua.eval("ns.Recommend(2, 80000, 5)")[0].startswith("Keep listed (prices 48h old)")

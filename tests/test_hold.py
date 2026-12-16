@@ -1,6 +1,6 @@
 import math
 
-from auctionwhore.hold import (
+from auctiongoblin.hold import (
     DAY,
     MIN_MARKET,
     analyse_hold,
@@ -149,7 +149,7 @@ def test_position_caps_units_at_a_share_of_sales():
 
 
 def test_sales_lookups_are_shared_between_strategies():
-    from auctionwhore.hold import Candidate
+    from auctiongoblin.hold import Candidate
 
     def cand(item_id: int, strategy: str, score: float) -> Candidate:
         return Candidate(item_id, strategy, score, 0, 1, 1, 1, 1, 0, 0, 0, 1, 50, 0, None, {})

@@ -5,10 +5,10 @@ from pathlib import Path
 import httpx
 from luaparser import ast
 
-from auctionwhore.bnet import BnetClient, BnetError
-from auctionwhore.collector import collect_once, export, fill_names
-from auctionwhore.config import Config
-from auctionwhore.store import Store
+from auctiongoblin.bnet import BnetClient, BnetError
+from auctiongoblin.collector import collect_once, export, fill_names
+from auctiongoblin.config import Config
+from auctiongoblin.store import Store
 
 
 class FakeBattleNet:
@@ -39,7 +39,7 @@ class FakeBattleNet:
 
 def setup(tmp_path: Path) -> tuple[FakeBattleNet, Config, BnetClient, Store, list[str]]:
     fake = FakeBattleNet()
-    addon = tmp_path / "AuctionWhore"
+    addon = tmp_path / "AuctionGoblin"
     addon.mkdir()
     config = Config(
         client_id="a",
@@ -71,7 +71,7 @@ def test_collect_then_export_writes_loadable_data(tmp_path: Path):
     assert path is not None
     content = path.read_text()
     ast.parse(content)
-    assert "AuctionWhoreData.houses[111] = house" in content
+    assert "AuctionGoblinData.houses[111] = house" in content
     assert 'name = "Alliance AH"' in content
     assert "t[7]={1000,1000,1," in content
     assert "t[2589]={45,45,20," in content
