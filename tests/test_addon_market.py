@@ -170,14 +170,25 @@ def test_my_items_tab_reads_bags_and_advises(lua):
     assert lua.eval("AuctionGoblinMarketFrame.count.text") == "1-2 of 2"
 
 
+# itemStatus: 0 = not cached yet, 1 = item, 2 = commodity (as GetItemKeyInfo reports it).
+ITEM_KEY_INFO = """
+    GetItemKeyInfo = function()
+      local status = itemStatus or 1
+      if status == 0 then return nil end
+      return { isCommodity = status == 2 }
+    end,
+"""
+
+
 def test_owned_auction_that_was_undercut_says_relist(lua):
     lua.execute(
         """
         C_Container = { GetContainerNumSlots = function() return 0 end }
-        Enum = { ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 } }
-        C_AuctionHouse = {
+            C_AuctionHouse = {
           QueryOwnedAuctions = function() end,
-          GetItemCommodityStatus = function() return itemStatus or 1 end,
+"""
+        + ITEM_KEY_INFO
+        + """
           GetNumOwnedAuctions = function() return 1 end,
           GetOwnedAuctionInfo = function()
             return { itemKey = { itemID = 1 }, status = 0, quantity = 2, buyoutAmount = 340000 }
@@ -201,12 +212,14 @@ def test_owned_auction_that_was_undercut_says_relist(lua):
     assert verdicts[0].startswith("Undercut")  # listed at 17g each, market cheapest is 15g
 
 
-OWNED_AUCTION = """
-    Enum = { ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 } }
+OWNED_AUCTION = (
+    """
     C_Container = { GetContainerNumSlots = function() return 0 end }
     C_AuctionHouse = {
       QueryOwnedAuctions = function() end,
-      GetItemCommodityStatus = function() return itemStatus end,
+"""
+    + ITEM_KEY_INFO
+    + """
       GetNumOwnedAuctions = function() return 1 end,
       GetOwnedAuctionInfo = function()
         return { itemKey = { itemID = 4 }, status = 0, quantity = 200, buyoutAmount = 70000 }
@@ -215,6 +228,7 @@ OWNED_AUCTION = """
     ns.ToggleMarket()
     AuctionGoblinMarketFrame.tabs.mine.scripts.OnClick()
 """
+)
 
 
 def shown_count(lua) -> str:

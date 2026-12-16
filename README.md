@@ -155,7 +155,7 @@ To run from source, clone the repo and use the commands below; `mise run collect
 
 ```sh
 mise install           # python + uv
-mise run install       # uv sync into .venv
+mise run install       # uv sync into .venv, enable the pre-commit hook
 mise run test
 mise run lint          # ruff + Lua syntax check
 mise run build         # dist/auctiongoblin(.exe) via PyInstaller (builds for the current OS only)
@@ -170,7 +170,7 @@ On Windows the addon installer also runs without mise or Python, and removes fil
 powershell -ExecutionPolicy Bypass -File scripts\install-addon.ps1 [-WowPath "D:\Games\World of Warcraft"]
 ```
 
-CI (`.github/workflows/release.yml`) tests every push on Linux. The Windows and macOS executables and the addon zip are built only when you push a `v*` tag (then attached to a GitHub Release) or run the workflow by hand (`gh workflow run build`), because macOS and Windows runners cost extra plan minutes.
+Tests don't run in CI. `mise run install` enables a pre-commit hook (`.githooks/pre-commit`) that runs lint and the test suite before every commit; skip it in an emergency with `git commit --no-verify`. CI (`.github/workflows/release.yml`) only builds, and only when you start it by hand: the Windows and macOS executables (each smoke-tested by launching it) and the addon zip. To release, push a `v*` tag, then run `gh workflow run build --ref v1.2.3`; the build is attached to a GitHub Release for that tag. Run against a branch, it builds without releasing.
 
 ## Hold view
 

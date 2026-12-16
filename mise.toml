@@ -6,8 +6,8 @@ uv = "0.12"
 _.python.venv = { path = ".venv", create = true }
 
 [tasks.install]
-description = "Install Python dependencies into .venv"
-run = "uv sync --all-groups"
+description = "Install Python dependencies into .venv and enable the pre-commit hook"
+run = ["uv sync --all-groups", "git config core.hooksPath .githooks"]
 
 [tasks.test]
 description = "Run the test suite"
