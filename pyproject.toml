@@ -1,6 +1,6 @@
 [project]
 name = "auctiongoblin"
-version = "0.5.0"
+version = "0.6.0"
 description = "Auction house price collector and deal finder for WoW: Forever"
 requires-python = ">=3.13"
 dependencies = [
